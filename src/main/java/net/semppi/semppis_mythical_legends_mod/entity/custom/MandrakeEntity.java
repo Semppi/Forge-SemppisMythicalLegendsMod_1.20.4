@@ -24,6 +24,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.Pose;
 import java.util.EnumSet;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
 import net.semppi.semppis_mythical_legends_mod.entity.ModEntities;
 import net.semppi.semppis_mythical_legends_mod.item.ModItems;
@@ -65,6 +66,12 @@ public class MandrakeEntity extends Animal implements GeoEntity {
     private int screamAnimationTicks = 0;
 
     private int upsetSoundCooldown = 0;
+
+    private static final int LEAF_REGROWTH_TIME = 24000;
+
+    private int leafRegrowthTicks = LEAF_REGROWTH_TIME;
+
+    private boolean baldRootHarvested = false;
 
     private boolean upperRootBlockWasPresent = true;
     private boolean lowerRootBlockWasPresent = true;
@@ -805,11 +812,195 @@ public class MandrakeEntity extends Animal implements GeoEntity {
             Player player,
             InteractionHand hand
     ) {
+        ItemStack heldItem = player.getItemInHand(hand);
+
+        /*
+         * =========================================================
+         * MANDRAKE LEAF SHEARING
+         * =========================================================
+         *
+         * Leaves may only be cut while the Mandrake is rooted.
+         */
+        if (this.isRooted() && heldItem.is(Items.SHEARS)) {
+
+            if (!this.level().isClientSide) {
+
+                /*
+                 * Every cutting attempt costs one durability,
+                 * successful or otherwise.
+                 */
+                heldItem.hurtAndBreak(
+                        1,
+                        player,
+                        p -> p.broadcastBreakEvent(hand)
+                );
+
+                int leafStage = this.getLeafStage();
+
+                /*
+                 * =====================================================
+                 * STAGE 5: COMPLETELY BALD
+                 * =====================================================
+                 *
+                 * The Mandrake has no leaves left.
+                 *
+                 * Cutting it further always angers it, but there is a
+                 * 20% chance of obtaining one Mandrake root.
+                 *
+                 * Only one root may be harvested during each complete
+                 * foliage-growth cycle.
+                 */
+                if (leafStage >= 5) {
+
+                    /*
+                     * Cutting a completely stripped Mandrake is always
+                     * upsetting.
+                     */
+                    this.provokeRootedScream();
+
+                    if (!this.baldRootHarvested
+                            && this.random.nextFloat() < 0.20F) {
+
+                        this.spawnAtLocation(
+                                new ItemStack(
+                                        ModItems.MANDRAKE_ROOT.get(),
+                                        1
+                                )
+                        );
+
+                        this.baldRootHarvested = true;
+
+                        this.level().playSound(
+                                null,
+                                this.getX(),
+                                this.getY(),
+                                this.getZ(),
+                                SoundEvents.SHEEP_SHEAR,
+                                SoundSource.NEUTRAL,
+                                1.0F,
+                                1.0F
+                        );
+                    }
+                }
+
+                /*
+                 * =====================================================
+                 * STAGE 4: LAST TWO LEAVES
+                 * =====================================================
+                 *
+                 * The Mandrake ALWAYS attempts to scream here.
+                 *
+                 * However, the player still has a 25% chance of
+                 * successfully cutting away the last foliage.
+                 */
+                else if (leafStage == 4) {
+
+                    /*
+                     * Guaranteed anger/scream attempt.
+                     *
+                     * If its lethal scream is on cooldown,
+                     * provokeRootedScream() automatically gives the
+                     * harmless upset sound instead.
+                     */
+                    this.provokeRootedScream();
+
+                    /*
+                     * Even though the Mandrake reacted, the cut itself
+                     * succeeds 25% of the time.
+                     */
+                    if (this.random.nextFloat() < 0.25F) {
+
+                        this.spawnAtLocation(
+                                new ItemStack(
+                                        ModItems.MANDRAKE_LEAF.get(),
+                                        1
+                                )
+                        );
+
+                        this.level().playSound(
+                                null,
+                                this.getX(),
+                                this.getY(),
+                                this.getZ(),
+                                SoundEvents.SHEEP_SHEAR,
+                                SoundSource.NEUTRAL,
+                                1.0F,
+                                1.0F
+                        );
+
+                        /*
+                         * Stage 5 = completely bald.
+                         */
+                        this.setLeafStage(5);
+
+                        this.leafRegrowthTicks = LEAF_REGROWTH_TIME;
+                    }
+                }
+
+                /*
+                 * =====================================================
+                 * STAGES 0–3: NORMAL LEAF HARVESTING
+                 * =====================================================
+                 */
+                else {
+
+                    if (this.shouldScreamFromShearing()) {
+
+                        /*
+                         * Failed cut:
+                         * scream/upset, no leaf, stage unchanged.
+                         */
+                        this.provokeRootedScream();
+
+                    } else {
+
+                        /*
+                         * Successful ordinary leaf harvest.
+                         */
+                        this.spawnAtLocation(
+                                new ItemStack(
+                                        ModItems.MANDRAKE_LEAF.get(),
+                                        1
+                                )
+                        );
+
+                        this.level().playSound(
+                                null,
+                                this.getX(),
+                                this.getY(),
+                                this.getZ(),
+                                SoundEvents.SHEEP_SHEAR,
+                                SoundSource.NEUTRAL,
+                                1.0F,
+                                1.0F
+                        );
+
+                        this.setLeafStage(
+                                leafStage + 1
+                        );
+
+                        this.leafRegrowthTicks = LEAF_REGROWTH_TIME;
+                    }
+                }
+            }
+
+            return InteractionResult.sidedSuccess(
+                    this.level().isClientSide
+            );
+        }
+
+        /*
+         * =========================================================
+         * BERRY HARVEST
+         * =========================================================
+         *
+         * This stays after shearing so shears take priority when
+         * the Mandrake also happens to have berries.
+         */
         if (this.isRooted() && this.hasBerries()) {
 
             if (!this.level().isClientSide) {
 
-                // Drop the harvested berries beside the Mandrake.
                 this.spawnAtLocation(
                         new ItemStack(
                                 ModItems.MANDRAKE_BERRIES.get(),
@@ -847,6 +1038,21 @@ public class MandrakeEntity extends Animal implements GeoEntity {
         this.entityData.set(HAS_BERRIES, hasBerries);
     }
 
+    public int getLeafStage() {
+        return this.entityData.get(LEAF_STAGE);
+    }
+
+    public void setLeafStage(int stage) {
+        this.entityData.set(
+                LEAF_STAGE,
+                Math.max(0, Math.min(5, stage))
+        );
+    }
+
+    public boolean hasFullLeaves() {
+        return getLeafStage() == 0;
+    }
+
     private static final EntityDataAccessor<Boolean> FEMALE =
             SynchedEntityData.defineId(
                     MandrakeEntity.class,
@@ -872,6 +1078,21 @@ public class MandrakeEntity extends Animal implements GeoEntity {
         tag.putBoolean(
                 "HasBerries",
                 this.hasBerries()
+        );
+
+        tag.putInt(
+                "LeafStage",
+                this.getLeafStage()
+        );
+
+        tag.putInt(
+                "LeafRegrowthTicks",
+                this.leafRegrowthTicks
+        );
+
+        tag.putBoolean(
+                "BaldRootHarvested",
+                this.baldRootHarvested
         );
 
         tag.putBoolean("Female", this.isFemale());
@@ -906,6 +1127,26 @@ public class MandrakeEntity extends Animal implements GeoEntity {
         if (tag.contains("PendingInitialRoot")) {
             this.pendingInitialRoot =
                     tag.getBoolean("PendingInitialRoot");
+        }
+
+        if (tag.contains("LeafStage")) {
+            this.setLeafStage(
+                    tag.getInt("LeafStage")
+            );
+        }
+
+        if (tag.contains("LeafRegrowthTicks")) {
+            this.leafRegrowthTicks =
+                    tag.getInt("LeafRegrowthTicks");
+        }
+
+        if (tag.contains("BaldRootHarvested")) {
+            this.baldRootHarvested =
+                    tag.getBoolean("BaldRootHarvested");
+        }
+
+        if (this.getLeafStage() == 0) {
+            this.baldRootHarvested = false;
         }
 
         if (tag.contains("Female")) {
@@ -950,6 +1191,80 @@ public class MandrakeEntity extends Animal implements GeoEntity {
         applyRootState();
     }
 
+    private boolean shouldScreamFromShearing() {
+        float screamChance;
+
+        switch (this.getLeafStage()) {
+
+            /*
+             * First cut.
+             */
+            case 0:
+                screamChance = 0.0F;
+                break;
+
+            /*
+             * Second and third cuts.
+             */
+            case 1:
+            case 2:
+                screamChance = 0.25F;
+                break;
+
+            /*
+             * Fourth cut.
+             */
+            case 3:
+                screamChance = 0.50F;
+                break;
+
+            /*
+             * Stages 4 and 5 are handled specially
+             * inside mobInteract().
+             */
+            default:
+                screamChance = 1.0F;
+                break;
+        }
+
+        return this.random.nextFloat() < screamChance;
+    }
+
+    private void provokeRootedScream() {
+        /*
+         * Real lethal scream is available.
+         */
+        if (this.screamCooldown <= 0) {
+
+            this.setScreamState(
+                    ScreamState.ROOTED
+            );
+
+            this.screamAnimationTicks = 50;
+
+            this.playRandomMandrakeScream();
+
+            if (this.rootPos != null) {
+                this.applyMandrakeScreamDamage(
+                        this.rootPos
+                );
+            }
+
+            /*
+             * Half a Minecraft day.
+             */
+            this.screamCooldown = 12000;
+        }
+
+        /*
+         * It wants to scream, but the lethal scream is still
+         * on cooldown. Harmless upset vocalization instead.
+         */
+        else {
+            this.playMandrakeUpsetSound();
+        }
+    }
+
     @Override
     protected void defineSynchedData() {
         super.defineSynchedData();
@@ -972,6 +1287,11 @@ public class MandrakeEntity extends Animal implements GeoEntity {
         this.entityData.define(
                 SCREAM_STATE,
                 (byte) ScreamState.NONE.ordinal()
+        );
+
+        this.entityData.define(
+                LEAF_STAGE,
+                0
         );
     }
 
@@ -999,6 +1319,12 @@ public class MandrakeEntity extends Animal implements GeoEntity {
             SynchedEntityData.defineId(
                     MandrakeEntity.class,
                     EntityDataSerializers.BYTE
+            );
+
+    private static final EntityDataAccessor<Integer> LEAF_STAGE =
+            SynchedEntityData.defineId(
+                    MandrakeEntity.class,
+                    EntityDataSerializers.INT
             );
 
     public enum ScreamState {
@@ -1334,14 +1660,70 @@ public class MandrakeEntity extends Animal implements GeoEntity {
                 this.rootingCooldown--;
             }
 
+            /*
+             * Lethal scream cooldown.
+             */
             if (this.screamCooldown > 0) {
                 this.screamCooldown--;
             }
 
+            /*
+             * Harmless upset-sound cooldown.
+             */
             if (this.upsetSoundCooldown > 0) {
                 this.upsetSoundCooldown--;
             }
 
+            /*
+             * Slowly recover foliage.
+             *
+             * One complete Minecraft day restores exactly ONE stage.
+             *
+             * 5 -> 4
+             * 4 -> 3
+             * 3 -> 2
+             * 2 -> 1
+             * 1 -> 0
+             */
+            if (this.getLeafStage() > 0) {
+
+                if (this.leafRegrowthTicks > 0) {
+                    this.leafRegrowthTicks--;
+                }
+
+                if (this.leafRegrowthTicks <= 0) {
+
+                    /*
+                     * Recover exactly one foliage stage.
+                     */
+                    this.setLeafStage(
+                            this.getLeafStage() - 1
+                    );
+
+                    /*
+                     * If foliage is still missing, begin another
+                     * full Minecraft-day recovery period.
+                     */
+                    if (this.getLeafStage() > 0) {
+                        this.leafRegrowthTicks = LEAF_REGROWTH_TIME;
+                    }
+
+                    /*
+                     * Stage 0 means completely healthy foliage again.
+                     *
+                     * The special bald-state Mandrake root can now
+                     * eventually be harvested again in a future cycle.
+                     */
+                    else {
+                        this.baldRootHarvested = false;
+                        this.leafRegrowthTicks = LEAF_REGROWTH_TIME;
+                    }
+                }
+            }
+
+            /*
+             * Duration of the actual scream animation.
+             */
             if (this.screamAnimationTicks > 0) {
                 this.screamAnimationTicks--;
 

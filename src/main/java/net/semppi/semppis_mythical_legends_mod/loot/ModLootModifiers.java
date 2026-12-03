@@ -18,6 +18,12 @@ public class ModLootModifiers {
     public static final RegistryObject<Codec<? extends IGlobalLootModifier>> ADD_MULTIPLE_ITEMS =
             LOOT_MODIFIER_SERIALIZERS.register("add_multiple_items", AddMultipleItemsModifier.CODEC);
 
+    public static final RegistryObject<Codec<? extends IGlobalLootModifier>> ADD_CREATURE_DROP =
+            LOOT_MODIFIER_SERIALIZERS.register(
+                    "add_creature_drop",
+                    AddCreatureDropModifier.CODEC
+            );
+
     public static void register(IEventBus eventBus) {
         LOOT_MODIFIER_SERIALIZERS.register(eventBus);
     }

@@ -83,6 +83,77 @@ public class MandrakeModel extends GeoModel<MandrakeEntity> {
         setBoneHidden("hair_male", female);
         setBoneHidden("hair_female", !female);
         setBoneHidden("chest", !female);
+
+        /*
+         * =========================================================
+         * LEAF SHEARING
+         * =========================================================
+         *
+         * Stage 0 = full foliage
+         *
+         * Stage 1:
+         *   leaf_large2
+         *   leaf_large5
+         *
+         * Stage 2 additionally:
+         *   leaf_large
+         *   leaf_small2
+         *
+         * Stage 3 additionally:
+         *   leaf_large4
+         *   leaf_small3
+         *   leaf_small5
+         *
+         * Stage 4 additionally:
+         *   leaf_large6
+         *   leaf_small
+         *
+         * Final visible leaves:
+         *   leaf_large3
+         *   leaf_small4
+         */
+        int leafStage = animatable.getLeafStage();
+
+        /*
+         * First cut.
+         */
+        setBoneHidden("leaf_large2", leafStage >= 1);
+        setBoneHidden("leaf_large5", leafStage >= 1);
+
+        /*
+         * Second cut.
+         */
+        setBoneHidden("leaf_large", leafStage >= 2);
+        setBoneHidden("leaf_small2", leafStage >= 2);
+
+        /*
+         * Third cut.
+         */
+        setBoneHidden("leaf_large4", leafStage >= 3);
+        setBoneHidden("leaf_small3", leafStage >= 3);
+        setBoneHidden("leaf_small5", leafStage >= 3);
+
+        /*
+         * Fourth cut.
+         */
+        setBoneHidden("leaf_large6", leafStage >= 4);
+        setBoneHidden("leaf_small", leafStage >= 4);
+
+        /*
+         * The final two leaves survive stage 4.
+         *
+         * Stage 5 removes them as well, leaving the Mandrake
+         * completely bald.
+         */
+        setBoneHidden(
+                "leaf_large3",
+                leafStage >= 5
+        );
+
+        setBoneHidden(
+                "leaf_small4",
+                leafStage >= 5
+        );
     }
     private void setBoneHidden(String boneName, boolean hidden) {
         CoreGeoBone bone =

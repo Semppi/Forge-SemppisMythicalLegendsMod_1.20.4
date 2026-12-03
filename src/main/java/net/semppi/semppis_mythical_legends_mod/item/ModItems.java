@@ -32,19 +32,19 @@ public class ModItems {
             () -> new Item(new Item.Properties()));
 
     public static final RegistryObject<Item> FROG_BUCKET = ITEMS.register("frog_bucket",
-            () -> new Item(new Item.Properties()));
+            () -> new FrogBucketItem(new Item.Properties().stacksTo(1)));
 
     public static final RegistryObject<Item> BABY_TURTLE_BUCKET = ITEMS.register("baby_turtle_bucket",
-            () -> new Item(new Item.Properties()));
+            () -> new BabyTurtleBucketItem(new Item.Properties().stacksTo(1)));
 
     public static final RegistryObject<Item> LOBSTER_CRICKET_BUCKET = ITEMS.register("lobster_cricket_bucket",
-            () -> new Item(new Item.Properties()));
+            () -> new Item(new Item.Properties().stacksTo(1)));
 
     public static final RegistryObject<Item> FROGMAN_BUCKET = ITEMS.register("frogman_bucket",
-            () -> new Item(new Item.Properties()));
+            () -> new Item(new Item.Properties().stacksTo(1)));
 
     public static final RegistryObject<Item> MEDIUM_TADPOLE_BUCKET = ITEMS.register("medium_tadpole_bucket",
-            () -> new Item(new Item.Properties()));
+            () -> new Item(new Item.Properties().stacksTo(1)));
 
 
     public static final RegistryObject<Item> ALICANTO_SPAWN_EGG = ITEMS.register("alicanto_spawn_egg",
