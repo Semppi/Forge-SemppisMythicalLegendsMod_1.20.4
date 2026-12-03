@@ -22,6 +22,7 @@ import net.semppi.semppis_mythical_legends_mod.world.AuthoritativeRegionSampler;
 import net.semppi.semppis_mythical_legends_mod.world.BiomeActivitySampler;
 import net.semppi.semppis_mythical_legends_mod.world.ClimateDirectionAssignment;
 import net.semppi.semppis_mythical_legends_mod.world.Continent;
+import net.semppi.semppis_mythical_legends_mod.world.ContinentShapeV2;
 import net.semppi.semppis_mythical_legends_mod.world.MacroClimateSurvey;
 import net.semppi.semppis_mythical_legends_mod.world.Region;
 import net.semppi.semppis_mythical_legends_mod.world.RegionSurfaceClassifier;
@@ -276,6 +277,10 @@ public final class RegionDebugCommands {
                         + " | Continent: " + continentText
                         + " | Center: " + survey.parentCenterX() + "/"
                         + survey.parentCenterZ()
+                        + " | Shape V"
+                        + AuthoritativeRegionSampler.CONTINENT_SHAPE_VERSION
+                        + ": " + geometry.parentShape().archetype()
+                        + "/" + geometry.parentShape().size()
                         + " | Step: " + survey.sampleStep()
                         + " | Children sampled: " + survey.sampledChildren()
                         + "/" + survey.children().size()
@@ -290,6 +295,7 @@ public final class RegionDebugCommands {
         ), false);
 
         for (int index = 0; index < survey.children().size(); index++) {
+            int childIndex = index;
             int childNumber = index + 1;
             MacroClimateSurvey.ClimateSummary child = survey.children().get(index);
             SubDir assigned = directions.get(index);
@@ -299,9 +305,16 @@ public final class RegionDebugCommands {
             String directionText = assigned == initial
                     ? assigned.toString()
                     : assigned + "<-" + initial;
+            ContinentShapeV2.Profile childShape =
+                    AuthoritativeRegionSampler.childShapeProfile(
+                            survey.parentKey(), childIndex,
+                            survey.children().size()
+                    );
             source.sendSuccess(() -> Component.literal(
                     "Child " + childNumber + " "
                             + directionText + " "
+                            + "shape=" + childShape.archetype()
+                            + "/" + childShape.size() + ", "
                             + climateText(child)
             ), false);
         }

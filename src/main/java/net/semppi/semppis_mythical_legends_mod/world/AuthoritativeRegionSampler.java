@@ -12,7 +12,12 @@ import java.util.List;
  * never changes these shapes or creates a second layout.</p>
  */
 public final class AuthoritativeRegionSampler {
-    public static final int ALGORITHM_VERSION = 3;
+    public static final int ALGORITHM_VERSION = 4;
+    public static final int CONTINENT_SHAPE_VERSION = ContinentShapeV2.VERSION;
+
+    // Shape V2 changes geometry without pointlessly renaming established
+    // children before climate assignment evaluates them.
+    private static final int DIRECTION_ASSIGNMENT_VERSION = 3;
 
     /**
      * Continents are intentionally enormous. The protected origin lies near
@@ -39,6 +44,7 @@ public final class AuthoritativeRegionSampler {
     private static final long SALT_SUBREGION_COUNT = 0x73D91A46C2E85B0FL;
     private static final long SALT_SUBREGION_POSITION = 0x2A8F50D1E7634CB9L;
     private static final long SALT_SUBREGION_PICK = 0x41C7E95A2B603D8FL;
+    private static final long SALT_SUBREGION_SHAPE = 0x36E1A94C7B205D8FL;
     private static final long SALT_OCEAN_SITE = 0x64B2F907D13A5CE8L;
     private static final long SALT_OCEAN_PICK = 0x3D75A9C1E60B42F8L;
     private static final long SALT_WARP_X = 0x7A2C91E5D40B63F8L;
@@ -51,7 +57,7 @@ public final class AuthoritativeRegionSampler {
     public static Region landRegion(long worldSeed, int x, int z) {
         Site continentSite = nearestSite(
                 worldSeed, x, z, CONTINENT_SCALE,
-                SALT_CONTINENT_SITE, true
+                SALT_CONTINENT_SITE, true, true
         );
         Continent continent = pickContinent(
                 mix64(continentSite.key() ^ SALT_CONTINENT_PICK)
@@ -136,7 +142,7 @@ public final class AuthoritativeRegionSampler {
     public static Region seaRegion(long worldSeed, int x, int z) {
         Site oceanSite = nearestSite(
                 worldSeed, x, z, CONTINENT_SCALE,
-                SALT_OCEAN_SITE, true
+                SALT_OCEAN_SITE, true, false
         );
         Ocean ocean = pickOcean(mix64(oceanSite.key() ^ SALT_OCEAN_PICK));
         return Region.sea(ocean);
@@ -195,7 +201,10 @@ public final class AuthoritativeRegionSampler {
 
             double deltaX = parent.sampleX() - childX;
             double deltaZ = parent.sampleZ() - childZ;
-            double distance = deltaX * deltaX + deltaZ * deltaZ;
+            double distance = ContinentShapeV2.distanceSquared(
+                    deltaX, deltaZ, CONTINENT_SCALE,
+                    childShapeProfile(parent.key(), child, count)
+            );
 
             if (distance < bestDistance) {
                 bestDistance = distance;
@@ -209,7 +218,7 @@ public final class AuthoritativeRegionSampler {
     private static ChildGeometry childGeometry(long seed, int x, int z) {
         Site parent = nearestSite(
                 seed, x, z, CONTINENT_SCALE,
-                SALT_CONTINENT_SITE, true
+                SALT_CONTINENT_SITE, true, true
         );
         int count = childCount(parent);
         return new ChildGeometry(
@@ -223,10 +232,18 @@ public final class AuthoritativeRegionSampler {
             return SubDir.CENTRAL;
         }
         long value = hash(
-                parentKey, childIndex, ALGORITHM_VERSION,
+                parentKey, childIndex, DIRECTION_ASSIGNMENT_VERSION,
                 SALT_SUBREGION_PICK
         );
         return pickDirection(value);
+    }
+
+    public static ContinentShapeV2.Profile childShapeProfile(
+            long parentKey, int childIndex, int childCount) {
+        long shapeKey = hash(
+                parentKey, childIndex, childCount, SALT_SUBREGION_SHAPE
+        );
+        return ContinentShapeV2.profile(shapeKey);
     }
 
     private static SubDir directionFor(Continent continent, Site parent,
@@ -243,7 +260,8 @@ public final class AuthoritativeRegionSampler {
      * the protected spawn area onto a boundary.
      */
     private static Site nearestSite(long seed, int x, int z, int scale,
-                                    long siteSalt, boolean protectOrigin) {
+                                    long siteSalt, boolean protectOrigin,
+                                    boolean applyContinentShapes) {
         double[] warped = warp(seed, x, z, scale);
         double latticeShift = protectOrigin ? scale * 0.5 : 0.0;
         double sampleX = warped[0] + latticeShift;
@@ -270,11 +288,19 @@ public final class AuthoritativeRegionSampler {
 
                 double deltaX = sampleX - siteX;
                 double deltaZ = sampleZ - siteZ;
-                double distance = deltaX * deltaX + deltaZ * deltaZ;
+                long candidateKey = hash(
+                        seed, cellX, cellZ, siteSalt ^ SITE_KEY_SALT
+                );
+                double distance = applyContinentShapes
+                        ? ContinentShapeV2.distanceSquared(
+                                deltaX, deltaZ, scale,
+                                ContinentShapeV2.profile(candidateKey)
+                        )
+                        : deltaX * deltaX + deltaZ * deltaZ;
 
                 if (distance < bestDistance) {
                     bestDistance = distance;
-                    bestKey = hash(seed, cellX, cellZ, siteSalt ^ SITE_KEY_SALT);
+                    bestKey = candidateKey;
                     bestCenterX = siteX;
                     bestCenterZ = siteZ;
                 }
@@ -414,7 +440,15 @@ public final class AuthoritativeRegionSampler {
     public record GeometrySample(long parentKey, int childIndex,
                                  int childCount, Continent continent,
                                  int parentCenterX,
-                                 int parentCenterZ) {}
+                                 int parentCenterZ) {
+        public ContinentShapeV2.Profile parentShape() {
+            return ContinentShapeV2.profile(parentKey);
+        }
+
+        public ContinentShapeV2.Profile childShape() {
+            return childShapeProfile(parentKey, childIndex, childCount);
+        }
+    }
 
     public record ChildNeighbor(int childIndex, SubDir direction) {}
 
