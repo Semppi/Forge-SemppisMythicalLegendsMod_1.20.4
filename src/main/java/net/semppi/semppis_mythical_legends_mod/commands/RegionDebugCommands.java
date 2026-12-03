@@ -280,9 +280,7 @@ public final class RegionDebugCommands {
                         + " | Shape V"
                         + AuthoritativeRegionSampler.CONTINENT_SHAPE_VERSION
                         + " step " + ContinentShapeV2.IMPLEMENTATION_STEP
-                        + ": " + geometry.parentShape().archetype()
-                        + "/" + geometry.parentShape().size()
-                        + "+" + geometry.parentShape().feature()
+                        + ": " + shapeText(geometry.parentShape())
                         + " | Sample step: " + survey.sampleStep()
                         + " | Children sampled: " + survey.sampledChildren()
                         + "/" + survey.children().size()
@@ -315,13 +313,24 @@ public final class RegionDebugCommands {
             source.sendSuccess(() -> Component.literal(
                     "Child " + childNumber + " "
                             + directionText + " "
-                            + "shape=" + childShape.archetype()
-                            + "/" + childShape.size()
-                            + "+" + childShape.feature() + ", "
+                            + "shape=" + shapeText(childShape) + ", "
                             + climateText(child)
             ), false);
         }
         return 1;
+    }
+
+    private static String shapeText(ContinentShapeV2.Profile shape) {
+        String personality = shape.advancedShape()
+                == ContinentShapeV2.AdvancedShape.NONE
+                ? shape.feature().toString()
+                : shape.advancedShape().toString();
+        String text = shape.archetype() + "/" + shape.size()
+                + "+" + personality;
+        return shape.rejectionReason()
+                == ContinentShapeV2.RejectionReason.NONE
+                ? text
+                : text + "(fallback:" + shape.rejectionReason() + ")";
     }
 
     private static String continentName(Continent continent) {

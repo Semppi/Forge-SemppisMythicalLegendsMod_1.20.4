@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ContinentShapeV2 {
     public static final int VERSION = 2;
-    public static final int IMPLEMENTATION_STEP = 2;
+    public static final int IMPLEMENTATION_STEP = 3;
 
     private static final long SALT_ARCHETYPE = 0x4C957F2D18B6A30EL;
     private static final long SALT_SIZE = 0x71A30CE49D285B6FL;
@@ -24,10 +24,27 @@ public final class ContinentShapeV2 {
     private static final long SALT_FEATURE = 0x52B7D18C390E64AFL;
     private static final long SALT_FEATURE_ANGLE = 0x0D68A43F2B91C75EL;
     private static final long SALT_FEATURE_SCALE = 0x7E21C5B8493AD60FL;
+    private static final long SALT_ADVANCED_SHAPE = 0x294FC681D73A5B0EL;
     private static final int MAX_CACHED_PROFILES = 4_096;
+    private static final int VALIDATION_GRID = 65;
+    private static final int VALIDATION_CENTER = VALIDATION_GRID / 2;
+    private static final double VALIDATION_EXTENT = 1.80;
+    private static final double VALIDATION_STEP =
+            VALIDATION_EXTENT * 2.0 / (VALIDATION_GRID - 1);
+    private static final int NECK_EROSION_PASSES = 2;
     private static final double SHOULDER_ANGLE = 0.52;
     private static final double SHOULDER_COSINE = Math.cos(SHOULDER_ANGLE);
     private static final double SHOULDER_SINE = Math.sin(SHOULDER_ANGLE);
+    private static final double COS_046 = Math.cos(0.46);
+    private static final double SIN_046 = Math.sin(0.46);
+    private static final double COS_058 = Math.cos(0.58);
+    private static final double SIN_058 = Math.sin(0.58);
+    private static final double COS_062 = Math.cos(0.62);
+    private static final double SIN_062 = Math.sin(0.62);
+    private static final double COS_068 = Math.cos(0.68);
+    private static final double SIN_068 = Math.sin(0.68);
+    private static final double COS_072 = Math.cos(0.72);
+    private static final double SIN_072 = Math.sin(0.72);
     private static final Map<Long, Profile> PROFILE_CACHE =
             new ConcurrentHashMap<>();
 
@@ -69,6 +86,23 @@ public final class ContinentShapeV2 {
         BROAD_INDENTATION
     }
 
+    /** Uncommon Step-3 silhouettes; most profiles retain a Step-1/2 body. */
+    public enum AdvancedShape {
+        NONE,
+        HOOK,
+        BENT_BEAN,
+        CRESCENT,
+        SPLIT_LOBE
+    }
+
+    public enum RejectionReason {
+        NONE,
+        DISCONNECTED_FRAGMENT,
+        NARROW_NECK,
+        AREA_TOO_SMALL,
+        AREA_TOO_LARGE
+    }
+
     /**
      * A complete stable recipe. Direction labels are intentionally absent:
      * Southern, Western and similar identities do not determine map-space
@@ -81,6 +115,8 @@ public final class ContinentShapeV2 {
             double axisRatio,
             double taperStrength,
             Feature feature,
+            AdvancedShape advancedShape,
+            RejectionReason rejectionReason,
             double featureAngleRadians,
             double featureScale,
             double rotationCosine,
@@ -144,6 +180,23 @@ public final class ContinentShapeV2 {
         double featureScale = 0.88 + unit(
                 mix64(stableKey ^ SALT_FEATURE_SCALE)
         ) * 0.24;
+        int advancedRoll = (int) Math.floorMod(
+                mix64(stableKey ^ SALT_ADVANCED_SHAPE), 40L
+        );
+        AdvancedShape advancedShape = advancedRoll < 3
+                ? AdvancedShape.HOOK
+                : advancedRoll < 5
+                ? AdvancedShape.BENT_BEAN
+                : advancedRoll < 7
+                ? AdvancedShape.CRESCENT
+                : advancedRoll == 7
+                ? AdvancedShape.SPLIT_LOBE
+                : AdvancedShape.NONE;
+        if (advancedShape != AdvancedShape.NONE) {
+            // Advanced silhouettes replace rather than stack with Step-2
+            // personality. Stacking both makes area and necks unpredictable.
+            feature = Feature.NONE;
+        }
 
         double axisRatio = switch (archetype) {
             case SIMPLE_POTATO -> 0.96 + proportion * 0.08;
@@ -153,9 +206,29 @@ public final class ContinentShapeV2 {
         double taperStrength = archetype == Archetype.ROUNDED_WEDGE
                 ? 0.20 + taper * 0.10 : 0.0;
 
+        Profile candidate = new Profile(
+                archetype, size, rotation, axisRatio, taperStrength,
+                feature, advancedShape, RejectionReason.NONE,
+                featureAngle, featureScale,
+                Math.cos(rotation), Math.sin(rotation),
+                Math.cos(featureAngle), Math.sin(featureAngle)
+        );
+        // Step-1/2 recipes are already constrained by their attachment rule.
+        // Raster validation is reserved for the uncommon advanced recipes so
+        // normal region lookup never pays unnecessary setup work.
+        ValidationResult validation = advancedShape == AdvancedShape.NONE
+                ? new ValidationResult(RejectionReason.NONE, 0)
+                : validate(candidate);
+        if (validation.reason() == RejectionReason.NONE) {
+            return candidate;
+        }
+
+        // Rejected recipes retain their size, rotation and foundational body.
+        // This is the deterministic fragment-rejection fallback.
         return new Profile(
                 archetype, size, rotation, axisRatio, taperStrength,
-                feature, featureAngle, featureScale,
+                Feature.NONE, AdvancedShape.NONE, validation.reason(),
+                featureAngle, featureScale,
                 Math.cos(rotation), Math.sin(rotation),
                 Math.cos(featureAngle), Math.sin(featureAngle)
         );
@@ -186,10 +259,16 @@ public final class ContinentShapeV2 {
                     + profile.taperStrength() * normalizedAlong;
         }
 
-        double shapedAlong = along / lengthScale;
-        double shapedAcross = across / widthScale;
+        double shapedAlong = along / (baseScale * lengthScale);
+        double shapedAcross = across / (baseScale * widthScale);
         double baseDistance = shapedAlong * shapedAlong
                 + shapedAcross * shapedAcross;
+
+        if (profile.advancedShape() != AdvancedShape.NONE) {
+            return advancedDistance(
+                    deltaX, deltaZ, baseScale, profile, baseDistance
+            );
+        }
 
         return switch (profile.feature()) {
             case NONE -> baseDistance;
@@ -241,6 +320,84 @@ public final class ContinentShapeV2 {
         };
     }
 
+    private static double advancedDistance(
+            double deltaX, double deltaZ, double baseScale,
+            Profile profile, double baseDistance) {
+        double cosine = profile.featureCosine();
+        double sine = profile.featureSine();
+        return switch (profile.advancedShape()) {
+            case NONE -> baseDistance;
+            case HOOK -> {
+                double first = lobeDistance(
+                        deltaX, deltaZ, baseScale, profile,
+                        cosine, sine, 0.43, 0.62, 0.38, 0.18
+                );
+                double second = lobeDistance(
+                        deltaX, deltaZ, baseScale, profile,
+                        rotatedCosine(profile, COS_062, SIN_062),
+                        rotatedSine(profile, COS_062, SIN_062),
+                        0.68, 0.68, 0.30, 0.24
+                );
+                yield attachmentDistance(
+                        attachmentDistance(baseDistance, first), second
+                );
+            }
+            case BENT_BEAN -> {
+                double outer = lobeDistance(
+                        deltaX, deltaZ, baseScale, profile,
+                        rotatedCosine(profile, COS_046, SIN_046),
+                        rotatedSine(profile, COS_046, SIN_046),
+                        0.55, 0.72, 0.38, 0.20
+                );
+                double shaped = attachmentDistance(baseDistance, outer);
+                yield shaped + directionalIndentationPenalty(
+                        deltaX, deltaZ, baseScale, profile,
+                        rotatedCosine(profile, COS_058, -SIN_058),
+                        rotatedSine(profile, COS_058, -SIN_058),
+                        0.72, 0.48, 0.38, 0.11
+                );
+            }
+            case CRESCENT -> {
+                double first = lobeDistance(
+                        deltaX, deltaZ, baseScale, profile,
+                        rotatedCosine(profile, COS_072, -SIN_072),
+                        rotatedSine(profile, COS_072, -SIN_072),
+                        0.52, 0.62, 0.36, 0.20
+                );
+                double second = lobeDistance(
+                        deltaX, deltaZ, baseScale, profile,
+                        rotatedCosine(profile, COS_072, SIN_072),
+                        rotatedSine(profile, COS_072, SIN_072),
+                        0.52, 0.62, 0.36, 0.20
+                );
+                double shaped = attachmentDistance(
+                        attachmentDistance(baseDistance, first), second
+                );
+                yield shaped + directionalIndentationPenalty(
+                        deltaX, deltaZ, baseScale, profile,
+                        cosine, sine, 0.70, 0.54, 0.46, 0.15
+                );
+            }
+            case SPLIT_LOBE -> {
+                double first = lobeDistance(
+                        deltaX, deltaZ, baseScale, profile,
+                        rotatedCosine(profile, COS_068, -SIN_068),
+                        rotatedSine(profile, COS_068, -SIN_068),
+                        0.48, 0.66, 0.52, 0.18
+                );
+                double second = lobeDistance(
+                        deltaX, deltaZ, baseScale, profile,
+                        rotatedCosine(profile, COS_068, SIN_068),
+                        rotatedSine(profile, COS_068, SIN_068),
+                        0.48, 0.66, 0.52, 0.18
+                );
+                yield attachmentDistance(
+                        attachmentDistance(baseDistance, first), second
+                );
+            }
+        };
+    }
+
     /**
      * A feature may improve its owner's score, but never replace the body's
      * score with an unrelated second minimum. This keeps hats, tails and lobes
@@ -267,11 +424,11 @@ public final class ContinentShapeV2 {
         double along = localX * cosine + localZ * sine;
         double across = -localX * sine + localZ * cosine;
 
-        double lengthScale = profile.size().scale()
+        double lengthScale = baseScale * profile.size().scale()
                 * lengthFactor * featureScale;
-        double widthScale = profile.size().scale()
+        double widthScale = baseScale * profile.size().scale()
                 * widthFactor * featureScale;
-        double bias = baseScale * biasFactor;
+        double bias = biasFactor;
         return square(along / lengthScale)
                 + square(across / widthScale)
                 + bias * bias;
@@ -285,27 +442,51 @@ public final class ContinentShapeV2 {
     private static double indentationPenalty(
             double deltaX, double deltaZ, double baseScale,
             Profile profile) {
-        double cosine = profile.featureCosine();
-        double sine = profile.featureSine();
+        return directionalIndentationPenalty(
+                deltaX, deltaZ, baseScale, profile,
+                profile.featureCosine(), profile.featureSine(),
+                0.76, 0.52, 0.44, 0.16
+        );
+    }
+
+    private static double directionalIndentationPenalty(
+            double deltaX, double deltaZ, double baseScale,
+            Profile profile, double cosine, double sine,
+            double offsetFactor, double radiusAlongFactor,
+            double radiusAcrossFactor, double strength) {
         double offset = baseScale * profile.size().scale()
-                * 0.76 * profile.featureScale();
+                * offsetFactor * profile.featureScale();
         double localX = deltaX - cosine * offset;
         double localZ = deltaZ - sine * offset;
         double along = localX * cosine + localZ * sine;
         double across = -localX * sine + localZ * cosine;
-        double radiusAlong = baseScale * 0.52 * profile.featureScale();
-        double radiusAcross = baseScale * 0.44 * profile.featureScale();
+        double radiusAlong = baseScale * radiusAlongFactor
+                * profile.featureScale();
+        double radiusAcross = baseScale * radiusAcrossFactor
+                * profile.featureScale();
         double normalized = square(along / radiusAlong)
                 + square(across / radiusAcross);
         if (normalized >= 1.0) {
             return 0.0;
         }
         double falloff = 1.0 - normalized;
-        return square(baseScale) * 0.16 * falloff * falloff;
+        return strength * falloff * falloff;
     }
 
     private static double square(double value) {
         return value * value;
+    }
+
+    private static double rotatedCosine(Profile profile, double cosine,
+                                        double sine) {
+        return profile.featureCosine() * cosine
+                - profile.featureSine() * sine;
+    }
+
+    private static double rotatedSine(Profile profile, double cosine,
+                                      double sine) {
+        return profile.featureSine() * cosine
+                + profile.featureCosine() * sine;
     }
 
     private static double shoulderCosine(Profile profile, boolean positive) {
@@ -319,6 +500,132 @@ public final class ContinentShapeV2 {
         return profile.featureSine() * SHOULDER_COSINE
                 + (positive ? product : -product);
     }
+
+    /**
+     * Validates the recipe's intrinsic coarse silhouette before it can
+     * participate in shared ownership. This is intentionally independent of
+     * Minecraft chunks and biomes and runs once per cached stable profile.
+     */
+    private static ValidationResult validate(Profile profile) {
+        boolean[] mask = new boolean[VALIDATION_GRID * VALIDATION_GRID];
+        int area = 0;
+        for (int z = 0; z < VALIDATION_GRID; z++) {
+            double sampleZ = (z - VALIDATION_CENTER) * VALIDATION_STEP;
+            for (int x = 0; x < VALIDATION_GRID; x++) {
+                double sampleX = (x - VALIDATION_CENTER) * VALIDATION_STEP;
+                int index = z * VALIDATION_GRID + x;
+                boolean inside = distanceSquared(
+                        sampleX, sampleZ, 1.0, profile
+                ) <= 1.0;
+                mask[index] = inside;
+                if (inside) area++;
+            }
+        }
+
+        if (componentCount(mask, 1) != 1) {
+            return new ValidationResult(
+                    RejectionReason.DISCONNECTED_FRAGMENT, area
+            );
+        }
+
+        double expectedArea = Math.PI
+                * square(profile.size().scale())
+                / square(VALIDATION_STEP);
+        if (area < expectedArea * 0.60) {
+            return new ValidationResult(RejectionReason.AREA_TOO_SMALL, area);
+        }
+        if (area > expectedArea * 1.62) {
+            return new ValidationResult(RejectionReason.AREA_TOO_LARGE, area);
+        }
+
+        boolean[] eroded = mask;
+        for (int pass = 0; pass < NECK_EROSION_PASSES; pass++) {
+            eroded = erode(eroded);
+        }
+        int erodedArea = countTrue(eroded);
+        if (erodedArea < area * 0.16 || componentCount(eroded, 6) > 1) {
+            return new ValidationResult(RejectionReason.NARROW_NECK, area);
+        }
+
+        return new ValidationResult(RejectionReason.NONE, area);
+    }
+
+    private static boolean[] erode(boolean[] source) {
+        boolean[] result = new boolean[source.length];
+        for (int z = 1; z < VALIDATION_GRID - 1; z++) {
+            for (int x = 1; x < VALIDATION_GRID - 1; x++) {
+                int index = z * VALIDATION_GRID + x;
+                result[index] = source[index]
+                        && source[index - 1]
+                        && source[index + 1]
+                        && source[index - VALIDATION_GRID]
+                        && source[index + VALIDATION_GRID];
+            }
+        }
+        return result;
+    }
+
+    private static int componentCount(boolean[] mask, int minimumArea) {
+        boolean[] visited = new boolean[mask.length];
+        int[] queue = new int[mask.length];
+        int components = 0;
+
+        for (int start = 0; start < mask.length; start++) {
+            if (!mask[start] || visited[start]) continue;
+            int head = 0;
+            int tail = 0;
+            int area = 0;
+            queue[tail++] = start;
+            visited[start] = true;
+
+            while (head < tail) {
+                int current = queue[head++];
+                area++;
+                int x = current % VALIDATION_GRID;
+                int z = current / VALIDATION_GRID;
+                if (x > 0) {
+                    tail = enqueue(mask, visited, queue, tail, current - 1);
+                }
+                if (x + 1 < VALIDATION_GRID) {
+                    tail = enqueue(mask, visited, queue, tail, current + 1);
+                }
+                if (z > 0) {
+                    tail = enqueue(
+                            mask, visited, queue, tail,
+                            current - VALIDATION_GRID
+                    );
+                }
+                if (z + 1 < VALIDATION_GRID) {
+                    tail = enqueue(
+                            mask, visited, queue, tail,
+                            current + VALIDATION_GRID
+                    );
+                }
+            }
+
+            if (area >= minimumArea) components++;
+        }
+        return components;
+    }
+
+    private static int enqueue(boolean[] mask, boolean[] visited,
+                               int[] queue, int tail, int candidate) {
+        if (mask[candidate] && !visited[candidate]) {
+            visited[candidate] = true;
+            queue[tail++] = candidate;
+        }
+        return tail;
+    }
+
+    private static int countTrue(boolean[] mask) {
+        int count = 0;
+        for (boolean value : mask) {
+            if (value) count++;
+        }
+        return count;
+    }
+
+    private record ValidationResult(RejectionReason reason, int area) {}
 
     private static double clamp(double value, double minimum,
                                 double maximum) {
