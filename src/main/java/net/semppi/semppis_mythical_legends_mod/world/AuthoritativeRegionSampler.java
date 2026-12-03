@@ -12,7 +12,7 @@ import java.util.List;
  * never changes these shapes or creates a second layout.</p>
  */
 public final class AuthoritativeRegionSampler {
-    public static final int ALGORITHM_VERSION = 4;
+    public static final int ALGORITHM_VERSION = 5;
     public static final int CONTINENT_SHAPE_VERSION = ContinentShapeV2.VERSION;
 
     // Shape V2 changes geometry without pointlessly renaming established

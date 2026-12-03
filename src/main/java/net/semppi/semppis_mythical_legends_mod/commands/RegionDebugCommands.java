@@ -279,9 +279,11 @@ public final class RegionDebugCommands {
                         + survey.parentCenterZ()
                         + " | Shape V"
                         + AuthoritativeRegionSampler.CONTINENT_SHAPE_VERSION
+                        + " step " + ContinentShapeV2.IMPLEMENTATION_STEP
                         + ": " + geometry.parentShape().archetype()
                         + "/" + geometry.parentShape().size()
-                        + " | Step: " + survey.sampleStep()
+                        + "+" + geometry.parentShape().feature()
+                        + " | Sample step: " + survey.sampleStep()
                         + " | Children sampled: " + survey.sampledChildren()
                         + "/" + survey.children().size()
                         + " | Rejection: "
@@ -314,7 +316,8 @@ public final class RegionDebugCommands {
                     "Child " + childNumber + " "
                             + directionText + " "
                             + "shape=" + childShape.archetype()
-                            + "/" + childShape.size() + ", "
+                            + "/" + childShape.size()
+                            + "+" + childShape.feature() + ", "
                             + climateText(child)
             ), false);
         }
