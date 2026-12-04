@@ -293,6 +293,11 @@ public final class RegionDebugCommands {
         source.sendSuccess(() -> Component.literal(
                 "Parent " + climateText(survey.parent())
         ), false);
+        String shapeValidation = shapeValidationText(
+                survey.parentKey(), survey.children().size(),
+                geometry.parentShape()
+        );
+        source.sendSuccess(() -> Component.literal(shapeValidation), false);
 
         for (int index = 0; index < survey.children().size(); index++) {
             int childIndex = index;
@@ -318,6 +323,37 @@ public final class RegionDebugCommands {
             ), false);
         }
         return 1;
+    }
+
+    private static String shapeValidationText(
+            long parentKey, int childCount,
+            ContinentShapeV2.Profile parentShape) {
+        int acceptedAdvanced = isAcceptedAdvanced(parentShape) ? 1 : 0;
+        int fallbacks = isFallback(parentShape) ? 1 : 0;
+        for (int index = 0; index < childCount; index++) {
+            ContinentShapeV2.Profile child =
+                    AuthoritativeRegionSampler.childShapeProfile(
+                            parentKey, index, childCount
+                    );
+            if (isAcceptedAdvanced(child)) acceptedAdvanced++;
+            if (isFallback(child)) fallbacks++;
+        }
+        int total = childCount + 1;
+        int ordinary = total - acceptedAdvanced - fallbacks;
+        return "Shape recipes: advanced accepted=" + acceptedAdvanced
+                + ", fallback=" + fallbacks
+                + ", ordinary=" + ordinary;
+    }
+
+    private static boolean isAcceptedAdvanced(
+            ContinentShapeV2.Profile shape) {
+        return shape.advancedShape()
+                != ContinentShapeV2.AdvancedShape.NONE;
+    }
+
+    private static boolean isFallback(ContinentShapeV2.Profile shape) {
+        return shape.rejectionReason()
+                != ContinentShapeV2.RejectionReason.NONE;
     }
 
     private static String shapeText(ContinentShapeV2.Profile shape) {

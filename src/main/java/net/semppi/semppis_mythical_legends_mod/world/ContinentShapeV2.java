@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ContinentShapeV2 {
     public static final int VERSION = 2;
-    public static final int IMPLEMENTATION_STEP = 3;
+    public static final int IMPLEMENTATION_STEP = 4;
 
     private static final long SALT_ARCHETYPE = 0x4C957F2D18B6A30EL;
     private static final long SALT_SIZE = 0x71A30CE49D285B6FL;
@@ -177,9 +177,9 @@ public final class ContinentShapeV2 {
         double featureAngle = unit(
                 mix64(stableKey ^ SALT_FEATURE_ANGLE)
         ) * Math.PI * 2.0;
-        double featureScale = 0.88 + unit(
+        double featureScale = 0.92 + unit(
                 mix64(stableKey ^ SALT_FEATURE_SCALE)
-        ) * 0.24;
+        ) * 0.26;
         int advancedRoll = (int) Math.floorMod(
                 mix64(stableKey ^ SALT_ADVANCED_SHAPE), 40L
         );
@@ -277,7 +277,7 @@ public final class ContinentShapeV2 {
                     lobeDistance(
                             deltaX, deltaZ, baseScale, profile,
                             profile.featureCosine(), profile.featureSine(),
-                            0.55, 0.56, 0.50, 0.18
+                            0.58, 0.62, 0.52, 0.15
                     )
             );
             case SHOULDER -> attachmentDistance(
@@ -287,13 +287,13 @@ public final class ContinentShapeV2 {
                                     deltaX, deltaZ, baseScale, profile,
                                     shoulderCosine(profile, false),
                                     shoulderSine(profile, false),
-                                    0.47, 0.52, 0.44, 0.20
+                                    0.50, 0.58, 0.47, 0.17
                             ),
                             lobeDistance(
                                     deltaX, deltaZ, baseScale, profile,
                                     shoulderCosine(profile, true),
                                     shoulderSine(profile, true),
-                                    0.47, 0.52, 0.44, 0.20
+                                    0.50, 0.58, 0.47, 0.17
                             )
                     )
             );
@@ -302,7 +302,7 @@ public final class ContinentShapeV2 {
                     lobeDistance(
                             deltaX, deltaZ, baseScale, profile,
                             profile.featureCosine(), profile.featureSine(),
-                            0.63, 0.70, 0.30, 0.22
+                            0.68, 0.78, 0.34, 0.18
                     )
             );
             case BROAD_LOBE -> attachmentDistance(
@@ -310,7 +310,7 @@ public final class ContinentShapeV2 {
                     lobeDistance(
                             deltaX, deltaZ, baseScale, profile,
                             profile.featureCosine(), profile.featureSine(),
-                            0.46, 0.70, 0.62, 0.16
+                            0.50, 0.78, 0.68, 0.13
                     )
             );
             case BROAD_INDENTATION -> baseDistance
@@ -330,16 +330,16 @@ public final class ContinentShapeV2 {
             case HOOK -> {
                 double first = lobeDistance(
                         deltaX, deltaZ, baseScale, profile,
-                        cosine, sine, 0.43, 0.62, 0.38, 0.18
+                        cosine, sine, 0.47, 0.70, 0.42, 0.14
                 );
                 double second = lobeDistance(
                         deltaX, deltaZ, baseScale, profile,
                         rotatedCosine(profile, COS_062, SIN_062),
                         rotatedSine(profile, COS_062, SIN_062),
-                        0.68, 0.68, 0.30, 0.24
+                        0.74, 0.78, 0.34, 0.18
                 );
-                yield attachmentDistance(
-                        attachmentDistance(baseDistance, first), second
+                yield advancedAttachmentDistance(
+                        advancedAttachmentDistance(baseDistance, first), second
                 );
             }
             case BENT_BEAN -> {
@@ -347,14 +347,16 @@ public final class ContinentShapeV2 {
                         deltaX, deltaZ, baseScale, profile,
                         rotatedCosine(profile, COS_046, SIN_046),
                         rotatedSine(profile, COS_046, SIN_046),
-                        0.55, 0.72, 0.38, 0.20
+                        0.60, 0.80, 0.42, 0.16
                 );
-                double shaped = attachmentDistance(baseDistance, outer);
+                double shaped = advancedAttachmentDistance(
+                        baseDistance, outer
+                );
                 yield shaped + directionalIndentationPenalty(
                         deltaX, deltaZ, baseScale, profile,
                         rotatedCosine(profile, COS_058, -SIN_058),
                         rotatedSine(profile, COS_058, -SIN_058),
-                        0.72, 0.48, 0.38, 0.11
+                        0.74, 0.54, 0.42, 0.14
                 );
             }
             case CRESCENT -> {
@@ -362,20 +364,20 @@ public final class ContinentShapeV2 {
                         deltaX, deltaZ, baseScale, profile,
                         rotatedCosine(profile, COS_072, -SIN_072),
                         rotatedSine(profile, COS_072, -SIN_072),
-                        0.52, 0.62, 0.36, 0.20
+                        0.58, 0.72, 0.40, 0.16
                 );
                 double second = lobeDistance(
                         deltaX, deltaZ, baseScale, profile,
                         rotatedCosine(profile, COS_072, SIN_072),
                         rotatedSine(profile, COS_072, SIN_072),
-                        0.52, 0.62, 0.36, 0.20
+                        0.58, 0.72, 0.40, 0.16
                 );
-                double shaped = attachmentDistance(
-                        attachmentDistance(baseDistance, first), second
+                double shaped = advancedAttachmentDistance(
+                        advancedAttachmentDistance(baseDistance, first), second
                 );
                 yield shaped + directionalIndentationPenalty(
                         deltaX, deltaZ, baseScale, profile,
-                        cosine, sine, 0.70, 0.54, 0.46, 0.15
+                        cosine, sine, 0.68, 0.60, 0.50, 0.20
                 );
             }
             case SPLIT_LOBE -> {
@@ -383,16 +385,16 @@ public final class ContinentShapeV2 {
                         deltaX, deltaZ, baseScale, profile,
                         rotatedCosine(profile, COS_068, -SIN_068),
                         rotatedSine(profile, COS_068, -SIN_068),
-                        0.48, 0.66, 0.52, 0.18
+                        0.52, 0.74, 0.58, 0.14
                 );
                 double second = lobeDistance(
                         deltaX, deltaZ, baseScale, profile,
                         rotatedCosine(profile, COS_068, SIN_068),
                         rotatedSine(profile, COS_068, SIN_068),
-                        0.48, 0.66, 0.52, 0.18
+                        0.52, 0.74, 0.58, 0.14
                 );
-                yield attachmentDistance(
-                        attachmentDistance(baseDistance, first), second
+                yield advancedAttachmentDistance(
+                        advancedAttachmentDistance(baseDistance, first), second
                 );
             }
         };
@@ -408,6 +410,19 @@ public final class ContinentShapeV2 {
         return Math.min(
                 baseDistance,
                 Math.max(featureDistance, baseDistance * 0.62)
+        );
+    }
+
+    /**
+     * Step-4 polish lets validated advanced silhouettes read more clearly at
+     * map scale. They still retain over half of the foundational body's score,
+     * while structural validation rejects unsafe necks or fragments.
+     */
+    private static double advancedAttachmentDistance(
+            double baseDistance, double featureDistance) {
+        return Math.min(
+                baseDistance,
+                Math.max(featureDistance, baseDistance * 0.54)
         );
     }
 
@@ -445,7 +460,7 @@ public final class ContinentShapeV2 {
         return directionalIndentationPenalty(
                 deltaX, deltaZ, baseScale, profile,
                 profile.featureCosine(), profile.featureSine(),
-                0.76, 0.52, 0.44, 0.16
+                0.74, 0.58, 0.48, 0.20
         );
     }
 
