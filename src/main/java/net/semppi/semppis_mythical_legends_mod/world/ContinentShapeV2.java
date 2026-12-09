@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ContinentShapeV2 {
     public static final int VERSION = 2;
-    public static final int IMPLEMENTATION_STEP = 4;
+    public static final String IMPLEMENTATION_STEP = "4.2";
 
     private static final long SALT_ARCHETYPE = 0x4C957F2D18B6A30EL;
     private static final long SALT_SIZE = 0x71A30CE49D285B6FL;
@@ -25,6 +25,9 @@ public final class ContinentShapeV2 {
     private static final long SALT_FEATURE_ANGLE = 0x0D68A43F2B91C75EL;
     private static final long SALT_FEATURE_SCALE = 0x7E21C5B8493AD60FL;
     private static final long SALT_ADVANCED_SHAPE = 0x294FC681D73A5B0EL;
+    private static final long SALT_SHAPE_INTENSITY = 0x6B1D92A74E30C85FL;
+    private static final long SALT_BORDER_STYLE = 0x13E87AC54D269B0FL;
+    private static final long SALT_BORDER_PHASE = 0x7854C31B96A20DEFL;
     private static final int MAX_CACHED_PROFILES = 4_096;
     private static final int VALIDATION_GRID = 65;
     private static final int VALIDATION_CENTER = VALIDATION_GRID / 2;
@@ -95,6 +98,34 @@ public final class ContinentShapeV2 {
         SPLIT_LOBE
     }
 
+    /** How plainly an uncommon silhouette should read on a large map. */
+    public enum Intensity {
+        SUBTLE(0.94),
+        STANDARD(1.08),
+        BOLD(1.22);
+
+        private final double scale;
+
+        Intensity(double scale) {
+            this.scale = scale;
+        }
+
+        double scale() {
+            return scale;
+        }
+    }
+
+    /**
+     * Macro border character. MIXED deliberately changes character partway
+     * around a body instead of assigning one treatment to a cardinal side.
+     */
+    public enum BorderStyle {
+        STRAIGHT,
+        GENTLE_MEANDER,
+        MIXED,
+        STEPPED
+    }
+
     public enum RejectionReason {
         NONE,
         DISCONNECTED_FRAGMENT,
@@ -116,9 +147,12 @@ public final class ContinentShapeV2 {
             double taperStrength,
             Feature feature,
             AdvancedShape advancedShape,
+            Intensity intensity,
+            BorderStyle borderStyle,
             RejectionReason rejectionReason,
             double featureAngleRadians,
             double featureScale,
+            double borderPhase,
             double rotationCosine,
             double rotationSine,
             double featureCosine,
@@ -192,6 +226,24 @@ public final class ContinentShapeV2 {
                 : advancedRoll == 7
                 ? AdvancedShape.SPLIT_LOBE
                 : AdvancedShape.NONE;
+        int intensityRoll = (int) Math.floorMod(
+                mix64(stableKey ^ SALT_SHAPE_INTENSITY), 10L
+        );
+        Intensity intensity = advancedShape == AdvancedShape.NONE
+                ? Intensity.SUBTLE
+                : intensityRoll < 4
+                ? Intensity.SUBTLE
+                : intensityRoll < 9 ? Intensity.STANDARD : Intensity.BOLD;
+        int borderRoll = (int) Math.floorMod(
+                mix64(stableKey ^ SALT_BORDER_STYLE), 12L
+        );
+        BorderStyle borderStyle = borderRoll < 4
+                ? BorderStyle.STRAIGHT
+                : borderRoll < 7
+                ? BorderStyle.GENTLE_MEANDER
+                : borderRoll < 11 ? BorderStyle.MIXED : BorderStyle.STEPPED;
+        double borderPhase = unit(mix64(stableKey ^ SALT_BORDER_PHASE))
+                * Math.PI * 2.0;
         if (advancedShape != AdvancedShape.NONE) {
             // Advanced silhouettes replace rather than stack with Step-2
             // personality. Stacking both makes area and necks unpredictable.
@@ -208,8 +260,12 @@ public final class ContinentShapeV2 {
 
         Profile candidate = new Profile(
                 archetype, size, rotation, axisRatio, taperStrength,
-                feature, advancedShape, RejectionReason.NONE,
-                featureAngle, featureScale,
+                feature, advancedShape, intensity, borderStyle,
+                RejectionReason.NONE,
+                featureAngle,
+                featureScale * (advancedShape == AdvancedShape.NONE
+                        ? 1.0 : intensity.scale()),
+                borderPhase,
                 Math.cos(rotation), Math.sin(rotation),
                 Math.cos(featureAngle), Math.sin(featureAngle)
         );
@@ -227,8 +283,9 @@ public final class ContinentShapeV2 {
         // This is the deterministic fragment-rejection fallback.
         return new Profile(
                 archetype, size, rotation, axisRatio, taperStrength,
-                Feature.NONE, AdvancedShape.NONE, validation.reason(),
-                featureAngle, featureScale,
+                Feature.NONE, AdvancedShape.NONE, Intensity.SUBTLE,
+                borderStyle, validation.reason(),
+                featureAngle, featureScale, borderPhase,
                 Math.cos(rotation), Math.sin(rotation),
                 Math.cos(featureAngle), Math.sin(featureAngle)
         );
@@ -263,6 +320,7 @@ public final class ContinentShapeV2 {
         double shapedAcross = across / (baseScale * widthScale);
         double baseDistance = shapedAlong * shapedAlong
                 + shapedAcross * shapedAcross;
+        baseDistance *= borderModulation(shapedAlong, shapedAcross, profile);
 
         if (profile.advancedShape() != AdvancedShape.NONE) {
             return advancedDistance(
@@ -339,7 +397,9 @@ public final class ContinentShapeV2 {
                         0.74, 0.78, 0.34, 0.18
                 );
                 yield advancedAttachmentDistance(
-                        advancedAttachmentDistance(baseDistance, first), second
+                        advancedAttachmentDistance(
+                                baseDistance, first, profile
+                        ), second, profile
                 );
             }
             case BENT_BEAN -> {
@@ -350,7 +410,7 @@ public final class ContinentShapeV2 {
                         0.60, 0.80, 0.42, 0.16
                 );
                 double shaped = advancedAttachmentDistance(
-                        baseDistance, outer
+                        baseDistance, outer, profile
                 );
                 yield shaped + directionalIndentationPenalty(
                         deltaX, deltaZ, baseScale, profile,
@@ -373,7 +433,9 @@ public final class ContinentShapeV2 {
                         0.58, 0.72, 0.40, 0.16
                 );
                 double shaped = advancedAttachmentDistance(
-                        advancedAttachmentDistance(baseDistance, first), second
+                        advancedAttachmentDistance(
+                                baseDistance, first, profile
+                        ), second, profile
                 );
                 yield shaped + directionalIndentationPenalty(
                         deltaX, deltaZ, baseScale, profile,
@@ -394,7 +456,9 @@ public final class ContinentShapeV2 {
                         0.52, 0.74, 0.58, 0.14
                 );
                 yield advancedAttachmentDistance(
-                        advancedAttachmentDistance(baseDistance, first), second
+                        advancedAttachmentDistance(
+                                baseDistance, first, profile
+                        ), second, profile
                 );
             }
         };
@@ -419,11 +483,54 @@ public final class ContinentShapeV2 {
      * while structural validation rejects unsafe necks or fragments.
      */
     private static double advancedAttachmentDistance(
-            double baseDistance, double featureDistance) {
+            double baseDistance, double featureDistance, Profile profile) {
+        double bodyFloor = switch (profile.intensity()) {
+            case SUBTLE -> 0.56;
+            case STANDARD -> 0.49;
+            case BOLD -> 0.43;
+        };
         return Math.min(
                 baseDistance,
-                Math.max(featureDistance, baseDistance * 0.54)
+                Math.max(featureDistance, baseDistance * bodyFloor)
         );
+    }
+
+    /**
+     * Adds only long, continuous border bends. There is no cell noise here:
+     * that is what keeps extra character from turning into freckles or tiny
+     * detached islands. MIXED uses a broad envelope, so waviness can begin
+     * halfway along an edge, flow around a corner, and fade out again.
+     */
+    private static double borderModulation(
+            double along, double across, Profile profile) {
+        if (profile.borderStyle() == BorderStyle.STRAIGHT) {
+            return 1.0;
+        }
+
+        double angle = Math.atan2(across, along) + profile.borderPhase();
+        double broad = Math.sin(angle * 2.0 + 0.41);
+        double detail = Math.sin(angle * 5.0 - 0.73);
+        double displacement;
+        switch (profile.borderStyle()) {
+            case STRAIGHT -> displacement = 0.0;
+            case GENTLE_MEANDER -> displacement =
+                    broad * 0.025 + detail * 0.012;
+            case MIXED -> {
+                // Smoothly confines the stronger bend to roughly half of the
+                // perimeter. The opposite half stays almost surveyed-straight.
+                double envelope = square(Math.max(0.0, Math.cos(angle - 0.36)));
+                displacement = envelope
+                        * (broad * 0.050 + detail * 0.024);
+            }
+            case STEPPED -> {
+                // Rounded plateaus create the liked landmark jog without a
+                // discontinuity that could seed one-pixel ownership islands.
+                double plateau = Math.tanh(Math.sin(angle * 3.0 + 0.22) * 2.4);
+                displacement = plateau * 0.037 + detail * 0.010;
+            }
+            default -> displacement = 0.0;
+        }
+        return clamp(1.0 + displacement, 0.91, 1.09);
     }
 
     private static double lobeDistance(

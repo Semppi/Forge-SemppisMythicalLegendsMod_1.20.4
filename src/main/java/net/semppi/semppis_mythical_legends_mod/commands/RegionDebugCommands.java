@@ -362,7 +362,9 @@ public final class RegionDebugCommands {
                 ? shape.feature().toString()
                 : shape.advancedShape().toString();
         String text = shape.archetype() + "/" + shape.size()
-                + "+" + personality;
+                + "+" + personality
+                + "@" + shape.intensity()
+                + "/" + shape.borderStyle();
         return shape.rejectionReason()
                 == ContinentShapeV2.RejectionReason.NONE
                 ? text
