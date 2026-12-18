@@ -115,16 +115,16 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
         return goldInventory.getItem(0).getCount();
     }
 
-    private boolean canCollectGold(ItemEntity item) {
+    private boolean canPursueGold(ItemEntity item) {
         ItemStack stack = item.getItem();
         ItemStack stored = goldInventory.getItem(0);
-        return item.isAlive() && !item.hasPickUpDelay() && stack.is(Items.GOLD_INGOT)
+        return item.isAlive() && stack.is(Items.GOLD_INGOT)
                 && stored.getCount() < GOLD_CAPACITY
                 && (stored.isEmpty() || ItemStack.isSameItemSameTags(stored, stack));
     }
 
     private void collectGold(ItemEntity item) {
-        if (level().isClientSide || !canCollectGold(item)) {
+        if (level().isClientSide || item.hasPickUpDelay() || !canPursueGold(item)) {
             return;
         }
 
@@ -156,7 +156,7 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
 
     private class CollectGoldGoal extends Goal {
         private ItemEntity target;
-        private int nextSearch;
+        private static final double CHASE_SPEED = 1.35D;
         private int nextPath;
         private int deadline;
 
@@ -171,18 +171,18 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
 
         @Override
         public boolean canUse() {
-            if (!ready() || tickCount < nextSearch) {
+            if (!ready()) {
                 return false;
             }
-            nextSearch = tickCount + 10;
+            // Approach freshly thrown gold while its pickup delay counts down.
             var candidates = level().getEntitiesOfClass(ItemEntity.class,
-                    getBoundingBox().inflate(12, 4, 12), PukisEntity.this::canCollectGold);
+                    getBoundingBox().inflate(12, 4, 12), PukisEntity.this::canPursueGold);
             candidates.sort(Comparator.comparingDouble(item -> distanceToSqr(item)));
             for (ItemEntity item : candidates) {
                 if (!hasLineOfSight(item)) {
                     continue;
                 }
-                if (!withinReach(item)) {
+                if (!withinReach(item) && !canStepTo(item)) {
                     var path = getNavigation().createPath(item, 0);
                     if (path == null || !path.canReach()) {
                         continue;
@@ -198,6 +198,15 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
             return getBoundingBox().inflate(0.75, 0.5, 0.75).intersects(item.getBoundingBox());
         }
 
+        private boolean canStepTo(ItemEntity item) {
+            return distanceToSqr(item) <= 2.0D * 2.0D && Math.abs(getY() - item.getY()) <= 0.5D;
+        }
+
+        @Override
+        public boolean requiresUpdateEveryTick() {
+            return true;
+        }
+
         @Override
         public void start() {
             deadline = tickCount + 100;
@@ -206,19 +215,31 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
 
         @Override
         public boolean canContinueToUse() {
-            return ready() && tickCount < deadline && canCollectGold(target)
+            return ready() && tickCount < deadline && canPursueGold(target)
                     && distanceToSqr(target) <= 16 * 16;
         }
 
         @Override
         public void tick() {
+            if (!canContinueToUse()) {
+                return;
+            }
             getLookControl().setLookAt(target, 30.0F, 30.0F);
-            if (withinReach(target) && hasLineOfSight(target)) {
-                collectGold(target);
-                deadline = tickCount;
+            boolean visible = hasLineOfSight(target);
+            if (visible && withinReach(target)) {
+                getNavigation().stop();
+                if (!target.hasPickUpDelay()) {
+                    collectGold(target);
+                    deadline = tickCount;
+                }
+            } else if (visible && canStepTo(target)) {
+                // A path can finish at the block centre before the ingot is in reach.
+                getNavigation().stop();
+                getMoveControl().setWantedPosition(target.getX(), target.getY(), target.getZ(), CHASE_SPEED);
+                nextPath = tickCount;
             } else if (tickCount >= nextPath) {
-                getNavigation().moveTo(target, 1.1D);
-                nextPath = tickCount + 10;
+                getNavigation().moveTo(target, CHASE_SPEED);
+                nextPath = tickCount + 4;
             }
         }
 
