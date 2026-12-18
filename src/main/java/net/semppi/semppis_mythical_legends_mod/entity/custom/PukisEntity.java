@@ -56,7 +56,7 @@ import software.bernie.geckolib.core.animation.AnimationState;
 import software.bernie.geckolib.core.object.PlayState;
 
 public class PukisEntity extends TamableAnimal implements GeoEntity {
-    private static final int GOLD_CAPACITY = 64;
+    public static final int GOLD_CAPACITY = 64;
     private final SimpleContainer goldInventory = new SimpleContainer(1);
 
     private final AnimatableInstanceCache cache = new SingletonAnimatableInstanceCache(this);
@@ -68,6 +68,9 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
             SynchedEntityData.defineId(PukisEntity.class, EntityDataSerializers.INT);
 
     private static final EntityDataAccessor<Integer> REGION_3_COLOR =
+            SynchedEntityData.defineId(PukisEntity.class, EntityDataSerializers.INT);
+
+    private static final EntityDataAccessor<Integer> GOLD_COUNT =
             SynchedEntityData.defineId(PukisEntity.class, EntityDataSerializers.INT);
 
     private static final EntityDataAccessor<Boolean> SITTING =
@@ -112,7 +115,7 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
     }
 
     public int getStoredGoldCount() {
-        return goldInventory.getItem(0).getCount();
+        return level().isClientSide ? entityData.get(GOLD_COUNT) : goldInventory.getItem(0).getCount();
     }
 
     private boolean canPursueGold(ItemEntity item) {
@@ -139,6 +142,7 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
             goldInventory.getItem(0).grow(amount);
         }
 
+        entityData.set(GOLD_COUNT, getStoredGoldCount());
         if (stack.isEmpty()) {
             item.discard();
         } else {
@@ -409,6 +413,7 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
         super.readAdditionalSaveData(tag);
         ItemStack stored = ItemStack.of(tag.getCompound("PukisGold"));
         goldInventory.setItem(0, stored.is(Items.GOLD_INGOT) ? stored : ItemStack.EMPTY);
+        entityData.set(GOLD_COUNT, getStoredGoldCount());
 
         setSitting(tag.getBoolean("isSitting"));
 
@@ -443,6 +448,7 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
     protected void defineSynchedData() {
         super.defineSynchedData();
 
+        this.entityData.define(GOLD_COUNT, 0);
         this.entityData.define(SITTING, false);
 
         this.entityData.define(REGION_1_COLOR, 0xFFFFFF);
