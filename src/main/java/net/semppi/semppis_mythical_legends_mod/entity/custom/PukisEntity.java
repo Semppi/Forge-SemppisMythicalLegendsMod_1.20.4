@@ -8,6 +8,11 @@ import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.Items;
+import java.util.Comparator;
+import java.util.EnumSet;
 import net.minecraft.world.DifficultyInstance;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -51,6 +56,9 @@ import software.bernie.geckolib.core.animation.AnimationState;
 import software.bernie.geckolib.core.object.PlayState;
 
 public class PukisEntity extends TamableAnimal implements GeoEntity {
+    private static final int GOLD_CAPACITY = 64;
+    private final SimpleContainer goldInventory = new SimpleContainer(1);
+
     private final AnimatableInstanceCache cache = new SingletonAnimatableInstanceCache(this);
 
     private static final EntityDataAccessor<Integer> REGION_1_COLOR =
@@ -86,9 +94,10 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
         this.goalSelector.addGoal(1, new SitWhenOrderedToGoal(this));
         this.goalSelector.addGoal(2, new MeleeAttackGoal(this, 1.2D, false));
         this.goalSelector.addGoal(3, new FollowOwnerGoal(this, 1.0D, 10.0F, 2.0F, false));
-        this.goalSelector.addGoal(3, new WaterAvoidingRandomStrollGoal(this, 1.0D));
-        this.goalSelector.addGoal(4, new LookAtPlayerGoal(this, Player.class, 8.0F));
-        this.goalSelector.addGoal(5, new RandomLookAroundGoal(this));
+        this.goalSelector.addGoal(4, new CollectGoldGoal());
+        this.goalSelector.addGoal(5, new WaterAvoidingRandomStrollGoal(this, 1.0D));
+        this.goalSelector.addGoal(6, new LookAtPlayerGoal(this, Player.class, 8.0F));
+        this.goalSelector.addGoal(7, new RandomLookAroundGoal(this));
         this.goalSelector.addGoal(5, new OpenDoorGoal(this, true));
         applyOpenDoorsAbility();
 
@@ -100,6 +109,124 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
         this.targetSelector.addGoal(3, new NearestAttackableTargetGoal<>(this, Sheep.class, true));
         this.targetSelector.addGoal(3, new NearestAttackableTargetGoal<>(this, Tadpole.class, true));
         this.targetSelector.addGoal(4, new NearestAttackableTargetGoal<>(this, Bat.class, true));
+    }
+
+    public int getStoredGoldCount() {
+        return goldInventory.getItem(0).getCount();
+    }
+
+    private boolean canCollectGold(ItemEntity item) {
+        ItemStack stack = item.getItem();
+        ItemStack stored = goldInventory.getItem(0);
+        return item.isAlive() && !item.hasPickUpDelay() && stack.is(Items.GOLD_INGOT)
+                && stored.getCount() < GOLD_CAPACITY
+                && (stored.isEmpty() || ItemStack.isSameItemSameTags(stored, stack));
+    }
+
+    private void collectGold(ItemEntity item) {
+        if (level().isClientSide || !canCollectGold(item)) {
+            return;
+        }
+
+        ItemStack stack = item.getItem();
+        int amount = Math.min(stack.getCount(), GOLD_CAPACITY - getStoredGoldCount());
+        onItemPickup(item);
+        take(item, amount);
+        ItemStack pickedUp = stack.split(amount);
+        if (goldInventory.isEmpty()) {
+            goldInventory.setItem(0, pickedUp);
+        } else {
+            goldInventory.getItem(0).grow(amount);
+        }
+
+        if (stack.isEmpty()) {
+            item.discard();
+        } else {
+            item.setItem(stack.copy());
+        }
+    }
+
+    @Override
+    protected void dropEquipment() {
+        super.dropEquipment();
+        if (!goldInventory.isEmpty()) {
+            spawnAtLocation(goldInventory.removeItemNoUpdate(0));
+        }
+    }
+
+    private class CollectGoldGoal extends Goal {
+        private ItemEntity target;
+        private int nextSearch;
+        private int nextPath;
+        private int deadline;
+
+        CollectGoldGoal() {
+            setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
+        }
+
+        private boolean ready() {
+            return !isSitting() && !isOrderedToSit() && getTarget() == null
+                    && getStoredGoldCount() < GOLD_CAPACITY;
+        }
+
+        @Override
+        public boolean canUse() {
+            if (!ready() || tickCount < nextSearch) {
+                return false;
+            }
+            nextSearch = tickCount + 10;
+            var candidates = level().getEntitiesOfClass(ItemEntity.class,
+                    getBoundingBox().inflate(12, 4, 12), PukisEntity.this::canCollectGold);
+            candidates.sort(Comparator.comparingDouble(item -> distanceToSqr(item)));
+            for (ItemEntity item : candidates) {
+                if (!hasLineOfSight(item)) {
+                    continue;
+                }
+                if (!withinReach(item)) {
+                    var path = getNavigation().createPath(item, 0);
+                    if (path == null || !path.canReach()) {
+                        continue;
+                    }
+                }
+                target = item;
+                return true;
+            }
+            return false;
+        }
+
+        private boolean withinReach(ItemEntity item) {
+            return getBoundingBox().inflate(0.75, 0.5, 0.75).intersects(item.getBoundingBox());
+        }
+
+        @Override
+        public void start() {
+            deadline = tickCount + 100;
+            nextPath = tickCount;
+        }
+
+        @Override
+        public boolean canContinueToUse() {
+            return ready() && tickCount < deadline && canCollectGold(target)
+                    && distanceToSqr(target) <= 16 * 16;
+        }
+
+        @Override
+        public void tick() {
+            getLookControl().setLookAt(target, 30.0F, 30.0F);
+            if (withinReach(target) && hasLineOfSight(target)) {
+                collectGold(target);
+                deadline = tickCount;
+            } else if (tickCount >= nextPath) {
+                getNavigation().moveTo(target, 1.1D);
+                nextPath = tickCount + 10;
+            }
+        }
+
+        @Override
+        public void stop() {
+            getNavigation().stop();
+            target = null;
+        }
     }
 
     @Override
@@ -259,6 +386,8 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
     @Override
     public void readAdditionalSaveData(CompoundTag tag) {
         super.readAdditionalSaveData(tag);
+        ItemStack stored = ItemStack.of(tag.getCompound("PukisGold"));
+        goldInventory.setItem(0, stored.is(Items.GOLD_INGOT) ? stored : ItemStack.EMPTY);
 
         setSitting(tag.getBoolean("isSitting"));
 
@@ -278,6 +407,9 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
     @Override
     public void addAdditionalSaveData(CompoundTag tag) {
         super.addAdditionalSaveData(tag);
+        if (!goldInventory.isEmpty()) {
+            tag.put("PukisGold", goldInventory.getItem(0).save(new CompoundTag()));
+        }
 
         tag.putBoolean("isSitting", this.isSitting());
 
