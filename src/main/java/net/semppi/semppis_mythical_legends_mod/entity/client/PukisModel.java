@@ -11,6 +11,13 @@ import software.bernie.geckolib.model.GeoModel;
 import software.bernie.geckolib.model.data.EntityModelData;
 
 public class PukisModel extends GeoModel<PukisEntity> {
+    private static final String[] SIDE_FLAMES = {
+            "left_torso_flame", "left_torso_flame2", "left_torso_flame3",
+            "right_torso_flame", "right_torso_flame2", "right_torso_flame3",
+            "left_tail_flame", "left_tail_flame2", "left_tail_flame3",
+            "right_tail_flame", "right_tail_flame2", "right_tail_flame3"
+    };
+
     @Override
     public ResourceLocation getModelResource(PukisEntity animatable) {
         return new ResourceLocation(SemppisMythicalLegendsMod.MOD_ID, "geo/pukis.geo.json");
@@ -35,6 +42,12 @@ public class PukisModel extends GeoModel<PukisEntity> {
 
             head.setRotX(entityData.headPitch() * Mth.DEG_TO_RAD);
             head.setRotY(entityData.netHeadYaw() * Mth.DEG_TO_RAD);
+        }
+
+        // Models are shared, so explicitly restore the flames for lighter entities.
+        boolean hideSideFlames = animatable.getStoredGoldCount() * 2 >= PukisEntity.GOLD_CAPACITY;
+        for (String name : SIDE_FLAMES) {
+            getBone(name).ifPresent(bone -> bone.setHidden(hideSideFlames));
         }
 
         // Blockbench animation.pukis.full. Always reset these dedicated bones for empty entities too.

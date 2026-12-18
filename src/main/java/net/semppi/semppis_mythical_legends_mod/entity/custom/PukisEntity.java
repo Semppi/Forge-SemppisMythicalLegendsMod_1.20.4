@@ -293,8 +293,16 @@ public class PukisEntity extends TamableAnimal implements GeoEntity {
         return baby;
     }
 
+    private static final RawAnimation BLAZING = RawAnimation.begin()
+            .then("animation.pukis.blazing", Animation.LoopType.LOOP);
+
     @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllerRegistrar) {
+        controllerRegistrar.add(new AnimationController<>(this, "blazing", 0, state -> {
+            state.getController().setAnimation(BLAZING);
+            return PlayState.CONTINUE;
+        }));
+
         controllerRegistrar.add(
                 new AnimationController<>(this, "controller", 0, this::walkingPredicate)
         );
