@@ -28,7 +28,7 @@ public final class CartographyTableTabs {
     private static final ResourceLocation EDIT = new ResourceLocation(
             SemppisMythicalLegendsMod.MOD_ID, "textures/gui/sml_map_table_menu_edit.png");
     private static final ResourceLocation EDIT_PARCHMENT =
-            new ResourceLocation("minecraft", "container/cartography_table/map_background");
+            new ResourceLocation("minecraft", "container/cartography_table/map");
     private static final int PAPER_SIZE = 66;
     private static final int PAPER_X = (176 - PAPER_SIZE) / 2;
     private static final int PAPER_Y = 14;
