@@ -27,6 +27,11 @@ public final class CartographyTableTabs {
             SemppisMythicalLegendsMod.MOD_ID, "textures/gui/sml_map_table_menu_start.png");
     private static final ResourceLocation EDIT = new ResourceLocation(
             SemppisMythicalLegendsMod.MOD_ID, "textures/gui/sml_map_table_menu_edit.png");
+    private static final ResourceLocation EDIT_PARCHMENT =
+            new ResourceLocation("minecraft", "container/cartography_table/map_background");
+    private static final int PAPER_SIZE = 66;
+    private static final int PAPER_X = (176 - PAPER_SIZE) / 2;
+    private static final int PAPER_Y = 14;
     private static final ResourceLocation VANILLA_PANEL =
             new ResourceLocation("minecraft", "textures/gui/container/cartography_table.png");
     private static final ResourceLocation TABLE_ON = tab("selected_1");
@@ -153,6 +158,9 @@ public final class CartographyTableTabs {
                 var stack = menu.getSlot(0).getItem();
                 graphics.renderItem(stack, leftPos + 80, topPos + 48);
                 graphics.renderItemDecorations(font, stack, leftPos + 80, topPos + 48);
+            } else if (stamping) {
+                graphics.blitSprite(EDIT_PARCHMENT, leftPos + PAPER_X, topPos + PAPER_Y,
+                        PAPER_SIZE, PAPER_SIZE);
             }
 
             int y = topPos - ABOVE_PANEL;
@@ -167,6 +175,19 @@ public final class CartographyTableTabs {
 
         @Override
         protected void renderLabels(GuiGraphics graphics, int mouseX, int mouseY) {
+            if (stamping && !starting()) {
+                // Keep the inventory label in the left margin, including longer translations.
+                graphics.drawString(font, getTitle(), titleLabelX, titleLabelY, 0x404040, false);
+                int labelX = 5;
+                int available = PAPER_X - labelX - 1;
+                float scale = Math.min(1.0F, (float) available / Math.max(1, font.width(playerInventoryTitle)));
+                graphics.pose().pushPose();
+                graphics.pose().translate(labelX, inventoryLabelY, 0);
+                graphics.pose().scale(scale, scale, 1.0F);
+                graphics.drawString(font, playerInventoryTitle, 0, 0, 0x404040, false);
+                graphics.pose().popPose();
+                return;
+            }
             super.renderLabels(graphics, mouseX, mouseY);
             if (starting()) {
                 centered(graphics, "Place a filled map here", 22);
