@@ -21,6 +21,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.material.PushReaction;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.BaseEntityBlock;
@@ -33,6 +34,11 @@ import net.minecraft.world.level.block.SimpleWaterloggedBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.item.Items;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraftforge.common.ForgeHooks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.DirectionProperty;
@@ -191,6 +197,13 @@ public class CraftingOvenBlock
             CollisionContext context
     ) {
         return getShapeForFacing(state);
+    }
+
+    @Override
+    public PushReaction getPistonPushReaction(
+            BlockState state
+    ) {
+        return PushReaction.BLOCK;
     }
 
     public static final DirectionProperty FACING =
@@ -1009,18 +1022,160 @@ public class CraftingOvenBlock
             InteractionHand hand,
             BlockHitResult hitResult
     ) {
+        ItemStack heldStack =
+                player.getItemInHand(
+                        hand
+                );
 
+        /*
+         * Manual ignition is allowed ONLY when the player
+         * actually clicked the real middle oven block.
+         *
+         * Side/top helper interactions also call this method,
+         * but their BlockHitResult still contains the helper's
+         * original position.
+         */
+        boolean clickedMainBlock =
+                hitResult.getBlockPos()
+                        .equals(pos);
+
+        boolean holdingFlintAndSteel =
+                heldStack.is(
+                        Items.FLINT_AND_STEEL
+                );
+
+        boolean holdingFireCharge =
+                heldStack.is(
+                        Items.FIRE_CHARGE
+                );
+
+        if (clickedMainBlock
+                && (holdingFlintAndSteel
+                || holdingFireCharge)) {
+
+            BlockEntity blockEntity =
+                    level.getBlockEntity(
+                            pos
+                    );
+
+            if (blockEntity
+                    instanceof CraftingOvenBlockEntity oven) {
+
+                /*
+                 * Already burning:
+                 *
+                 * do not consume the fire charge,
+                 * do not damage flint and steel,
+                 * and do not restart/extend the timer.
+                 */
+                if (oven.isBurning()) {
+                    return InteractionResult.sidedSuccess(
+                            level.isClientSide
+                    );
+                }
+
+                /*
+                 * Query Forge for the burn duration of one coal
+                 * instead of hard-coding 1600.
+                 *
+                 * This keeps the manual ignition exactly equal
+                 * to the fuel value used by the oven's smoker.
+                 */
+                int coalBurnTime =
+                        ForgeHooks.getBurnTime(
+                                new ItemStack(
+                                        Items.COAL
+                                ),
+                                RecipeType.SMOKING
+                        );
+
+                if (!level.isClientSide) {
+
+                    boolean ignited =
+                            oven.igniteManually(
+                                    coalBurnTime
+                            );
+
+                    if (ignited) {
+
+                        /*
+                         * Flint and Steel:
+                         * lose one durability.
+                         */
+                        if (holdingFlintAndSteel) {
+
+                            if (!player.getAbilities()
+                                    .instabuild) {
+
+                                heldStack.hurtAndBreak(
+                                        1,
+                                        player,
+                                        brokenPlayer ->
+                                                brokenPlayer
+                                                        .broadcastBreakEvent(
+                                                                hand
+                                                        )
+                                );
+                            }
+                        }
+
+                        /*
+                         * Fire Charge:
+                         * consume one item.
+                         */
+                        else if (holdingFireCharge) {
+
+                            if (!player.getAbilities()
+                                    .instabuild) {
+
+                                heldStack.shrink(1);
+                            }
+                        }
+
+                        /*
+                         * Familiar ignition sound.
+                         */
+                        level.playSound(
+                                null,
+                                pos,
+                                holdingFlintAndSteel
+                                        ? SoundEvents.FLINTANDSTEEL_USE
+                                        : SoundEvents.FIRECHARGE_USE,
+                                SoundSource.BLOCKS,
+                                1.0F,
+                                level.random.nextFloat()
+                                        * 0.4F
+                                        + 0.8F
+                        );
+                    }
+                }
+
+                return InteractionResult.sidedSuccess(
+                        level.isClientSide
+                );
+            }
+        }
+
+        /*
+         * Normal Crafting Oven interaction:
+         * open the GUI.
+         */
         if (!level.isClientSide) {
 
             BlockEntity blockEntity =
                     level.getBlockEntity(pos);
 
-            if (blockEntity instanceof CraftingOvenBlockEntity oven
-                    && player instanceof ServerPlayer serverPlayer) {
+            if (blockEntity
+                    instanceof CraftingOvenBlockEntity oven
+                    && player
+                    instanceof ServerPlayer serverPlayer) {
 
                 serverPlayer.openMenu(
                         oven,
-                        buffer -> buffer.writeBlockPos(pos)
+                        buffer ->
+                                buffer.writeBlockPos(
+                                        pos
+                                )
                 );
             }
         }
@@ -1072,6 +1227,10 @@ public class CraftingOvenBlock
                         .setValue(
                                 CraftingOvenPartBlock.UPPER,
                                 false
+                        )
+                        .setValue(
+                                CraftingOvenPartBlock.OVEN_LIT,
+                                false
                         );
 
         BlockState upperState =
@@ -1084,6 +1243,10 @@ public class CraftingOvenBlock
                         .setValue(
                                 CraftingOvenPartBlock.UPPER,
                                 true
+                        )
+                        .setValue(
+                                CraftingOvenPartBlock.OVEN_LIT,
+                                false
                         );
 
         level.setBlock(

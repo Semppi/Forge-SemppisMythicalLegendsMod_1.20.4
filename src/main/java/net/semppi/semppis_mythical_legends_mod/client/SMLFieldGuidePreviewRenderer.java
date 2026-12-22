@@ -9,6 +9,7 @@ import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.renderer.LightTexture;
 import com.mojang.blaze3d.systems.RenderSystem;
 import org.lwjgl.opengl.GL11;
+import net.minecraftforge.event.TickEvent;
 
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ScreenEvent;
@@ -223,5 +224,43 @@ public class SMLFieldGuidePreviewRenderer {
         } finally {
             poseStack.popPose();
         }
+    }
+
+    /*
+     * Open the Field Guide menu once both
+     * 3D animations have finished.
+     */
+    @SubscribeEvent
+    public static void onClientTick(
+            TickEvent.ClientTickEvent event
+    ) {
+
+        if (event.phase != TickEvent.Phase.END) {
+            return;
+        }
+
+        Minecraft minecraft = Minecraft.getInstance();
+
+        // Only transition from the survival inventory.
+        if (!(minecraft.screen instanceof InventoryScreen)) {
+            return;
+        }
+
+        float animationTime =
+                SMLFieldGuideInventoryButton
+                        .get3DBookElapsedSeconds();
+
+        // The 3D animation has not started yet.
+        if (animationTime < 0.0F) {
+            return;
+        }
+
+        // Wait for the woosh and opening to finish.
+        if (animationTime < TOTAL_DURATION) {
+            return;
+        }
+
+        // Replace the inventory with the Field Guide menu.
+        minecraft.setScreen(new SMLFieldGuideScreen());
     }
 }

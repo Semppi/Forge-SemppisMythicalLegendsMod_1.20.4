@@ -7,6 +7,7 @@ import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
@@ -19,6 +20,40 @@ import java.util.function.Supplier;
 public class ModBlocks {
     public static final DeferredRegister<Block> BLOCKS =
             DeferredRegister.create(ForgeRegistries.BLOCKS, SemppisMythicalLegendsMod.MOD_ID);
+
+    private static final SoundType CRAFTING_OVEN_PART_SOUND =
+            new SoundType(
+                    1.0F,
+                    1.0F,
+
+                    /*
+                     * Final break sound:
+                     * silent, because the real oven supplies it.
+                     */
+                    SoundEvents.EMPTY,
+
+                    /*
+                     * Step sound.
+                     */
+                    SoundEvents.STONE_STEP,
+
+                    /*
+                     * Placement sound.
+                     * The helper is never independently placed
+                     * by the player, but keep this sensible.
+                     */
+                    SoundEvents.STONE_PLACE,
+
+                    /*
+                     * Mining/hit sound.
+                     */
+                    SoundEvents.STONE_HIT,
+
+                    /*
+                     * Fall sound.
+                     */
+                    SoundEvents.STONE_FALL
+            );
 
     public static final RegistryObject<Block> WENDIGO_SKULL = BLOCKS.register("wendigo_skull",
             () -> new WendigoSkull(BlockBehaviour.Properties.of()
@@ -52,7 +87,7 @@ public class ModBlocks {
                     () -> new CraftingOvenBlock(
                             BlockBehaviour.Properties.of()
                                     .mapColor(MapColor.COLOR_RED)
-                                    .strength(3.5F)
+                                    .strength(3.5F, 6.0F)
                                     .sound(SoundType.STONE)
                                     .requiresCorrectToolForDrops()
                                     .lightLevel(
@@ -68,7 +103,9 @@ public class ModBlocks {
                     "crafting_oven_part",
                     () -> new CraftingOvenPartBlock(
                             BlockBehaviour.Properties.of()
-                                    .strength(3.5F)
+                                    .strength(3.5F, 6.0F)
+                                    .sound(CRAFTING_OVEN_PART_SOUND)
+                                    .requiresCorrectToolForDrops()
                                     .noOcclusion()
                                     .noLootTable()
                     )

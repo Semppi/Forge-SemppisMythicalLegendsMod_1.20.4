@@ -6,6 +6,7 @@ import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
 import net.semppi.semppis_mythical_legends_mod.SemppisMythicalLegendsMod;
+import net.semppi.semppis_mythical_legends_mod.block.entity.CraftingOvenPartBlockEntity;
 import net.semppi.semppis_mythical_legends_mod.block.ModBlocks;
 
 public class ModBlockEntities {
@@ -37,6 +38,16 @@ public class ModBlockEntities {
                     () -> BlockEntityType.Builder.of(
                             CraftingOvenBlockEntity::new,
                             ModBlocks.CRAFTING_OVEN.get()
+                    ).build(null)
+            );
+
+    public static final RegistryObject<BlockEntityType<CraftingOvenPartBlockEntity>>
+            CRAFTING_OVEN_PART_BLOCK_ENTITY =
+            BLOCK_ENTITIES.register(
+                    "crafting_oven_part_block_entity",
+                    () -> BlockEntityType.Builder.of(
+                            CraftingOvenPartBlockEntity::new,
+                            ModBlocks.CRAFTING_OVEN_PART.get()
                     ).build(null)
             );
 

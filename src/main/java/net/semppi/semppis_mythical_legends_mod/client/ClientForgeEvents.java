@@ -12,6 +12,11 @@ import net.semppi.semppis_mythical_legends_mod.client.hud.InteractionHudState;
 import net.semppi.semppis_mythical_legends_mod.client.screen.TestMapScreen;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.Items;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.BlockHitResult;
+import net.semppi.semppis_mythical_legends_mod.block.ModBlocks;
+import net.semppi.semppis_mythical_legends_mod.block.custom.CraftingOvenPartBlock;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.sounds.SoundEvents;
@@ -27,6 +32,11 @@ import org.lwjgl.glfw.GLFW;
         value = Dist.CLIENT
 )
 public final class ClientForgeEvents {
+
+    private static BlockPos mirroredOvenBreakPos = null;
+
+    private static final int CRAFTING_OVEN_BREAKER_ID =
+            -18473;
 
     private ClientForgeEvents() {
     }
@@ -116,6 +126,144 @@ public final class ClientForgeEvents {
                     .selected =
                     lockedHotbarSlot;
         }
+
+        updateCraftingOvenBreakCracks(
+                minecraft
+        );
+    }
+
+    private static void updateCraftingOvenBreakCracks(
+            Minecraft minecraft
+    ) {
+        /*
+         * Clear an old mirrored crack if we no longer have
+         * everything required for block breaking.
+         */
+        if (minecraft.level == null
+                || minecraft.player == null
+                || minecraft.gameMode == null) {
+
+            clearCraftingOvenBreakCracks(
+                    minecraft
+            );
+
+            return;
+        }
+
+        /*
+         * Minecraft already knows whether the player is
+         * currently destroying a block and what crack stage
+         * that block has reached.
+         */
+        if (!minecraft.gameMode.isDestroying()
+                || !(minecraft.hitResult
+                instanceof BlockHitResult blockHit)) {
+
+            clearCraftingOvenBreakCracks(
+                    minecraft
+            );
+
+            return;
+        }
+
+        BlockPos hitPos =
+                blockHit.getBlockPos();
+
+        BlockState hitState =
+                minecraft.level.getBlockState(
+                        hitPos
+                );
+
+        /*
+         * Only mirror cracks when the actual block being mined
+         * is one of our invisible Crafting Oven helper cells.
+         *
+         * Mining the real center block already works normally.
+         */
+        if (!hitState.is(
+                ModBlocks.CRAFTING_OVEN_PART.get()
+        )) {
+
+            clearCraftingOvenBreakCracks(
+                    minecraft
+            );
+
+            return;
+        }
+
+        BlockPos mainPos =
+                CraftingOvenPartBlock.getMainPos(
+                        hitPos,
+                        hitState
+                );
+
+        BlockState mainState =
+                minecraft.level.getBlockState(
+                        mainPos
+                );
+
+        if (!mainState.is(
+                ModBlocks.CRAFTING_OVEN.get()
+        )) {
+
+            clearCraftingOvenBreakCracks(
+                    minecraft
+            );
+
+            return;
+        }
+
+        /*
+         * If we changed from one oven to another,
+         * remove the previous mirrored crack first.
+         */
+        if (mirroredOvenBreakPos != null
+                && !mirroredOvenBreakPos.equals(
+                mainPos
+        )) {
+
+            minecraft.level.destroyBlockProgress(
+                    CRAFTING_OVEN_BREAKER_ID,
+                    mirroredOvenBreakPos,
+                    -1
+            );
+        }
+
+        mirroredOvenBreakPos =
+                mainPos.immutable();
+
+        int destroyStage =
+                minecraft.gameMode
+                        .getDestroyStage();
+
+        /*
+         * Mirror exactly the same vanilla crack stage onto
+         * the real Crafting Oven block entity.
+         */
+        minecraft.level.destroyBlockProgress(
+                CRAFTING_OVEN_BREAKER_ID,
+                mainPos,
+                destroyStage
+        );
+    }
+
+    private static void clearCraftingOvenBreakCracks(
+            Minecraft minecraft
+    ) {
+        if (mirroredOvenBreakPos == null) {
+            return;
+        }
+
+        if (minecraft.level != null) {
+
+            minecraft.level.destroyBlockProgress(
+                    CRAFTING_OVEN_BREAKER_ID,
+                    mirroredOvenBreakPos,
+                    -1
+            );
+        }
+
+        mirroredOvenBreakPos = null;
     }
 
     @SubscribeEvent

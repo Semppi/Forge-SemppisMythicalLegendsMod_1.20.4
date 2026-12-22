@@ -14,6 +14,12 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.material.PushReaction;
+import net.semppi.semppis_mythical_legends_mod.block.entity.CraftingOvenPartBlockEntity;
+import org.jetbrains.annotations.Nullable;
 import net.semppi.semppis_mythical_legends_mod.block.ModBlocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
@@ -21,8 +27,14 @@ import net.minecraft.world.level.block.state.properties.DirectionProperty;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.client.particle.ParticleEngine;
+import net.minecraftforge.client.extensions.common.IClientBlockExtensions;
 
-public class CraftingOvenPartBlock extends Block {
+import java.util.function.Consumer;
+
+public class CraftingOvenPartBlock
+        extends Block
+        implements EntityBlock {
 
     public static final DirectionProperty FACING =
             BlockStateProperties.HORIZONTAL_FACING;
@@ -34,6 +46,17 @@ public class CraftingOvenPartBlock extends Block {
     public static final BooleanProperty UPPER =
             BooleanProperty.create("upper");
 
+    /*
+     * Mirrors the real oven's LIT state on the UPPER helper only.
+     *
+     * This exists so an observer looking directly at the visible
+     * upper section can detect the oven starting/stopping.
+     *
+     * The side helper always leaves this false.
+     */
+    public static final BooleanProperty OVEN_LIT =
+            BooleanProperty.create("oven_lit");
+
     public CraftingOvenPartBlock(Properties properties) {
         super(properties);
 
@@ -41,6 +64,19 @@ public class CraftingOvenPartBlock extends Block {
                 this.stateDefinition.any()
                         .setValue(FACING, Direction.NORTH)
                         .setValue(UPPER, false)
+                        .setValue(OVEN_LIT, false)
+        );
+    }
+
+    @Nullable
+    @Override
+    public BlockEntity newBlockEntity(
+            BlockPos pos,
+            BlockState state
+    ) {
+        return new CraftingOvenPartBlockEntity(
+                pos,
+                state
         );
     }
 
@@ -75,7 +111,8 @@ public class CraftingOvenPartBlock extends Block {
     ) {
         builder.add(
                 FACING,
-                UPPER
+                UPPER,
+                OVEN_LIT
         );
     }
 
@@ -155,6 +192,54 @@ public class CraftingOvenPartBlock extends Block {
     }
 
     @Override
+    public float getDestroyProgress(
+            BlockState state,
+            Player player,
+            BlockGetter level,
+            BlockPos pos
+    ) {
+        BlockPos mainPos =
+                getMainPos(
+                        pos,
+                        state
+                );
+
+        BlockState mainState =
+                level.getBlockState(
+                        mainPos
+                );
+
+        /*
+         * Mine the invisible helper exactly as though
+         * the player were mining the real Crafting Oven.
+         *
+         * This carries over:
+         * - pickaxe effectiveness
+         * - tool correctness
+         * - hardness
+         * - player mining modifiers
+         */
+        if (mainState.is(
+                net.semppi.semppis_mythical_legends_mod.block.ModBlocks
+                        .CRAFTING_OVEN
+                        .get()
+        )) {
+            return mainState.getDestroyProgress(
+                    player,
+                    level,
+                    mainPos
+            );
+        }
+
+        return super.getDestroyProgress(
+                state,
+                player,
+                level,
+                pos
+        );
+    }
+
+    @Override
     public VoxelShape getCollisionShape(
             BlockState state,
             BlockGetter level,
@@ -165,8 +250,89 @@ public class CraftingOvenPartBlock extends Block {
     }
 
     @Override
+    public void initializeClient(
+            Consumer<IClientBlockExtensions> consumer
+    ) {
+        consumer.accept(
+                new IClientBlockExtensions() {
+
+                    @Override
+                    public boolean addDestroyEffects(
+                            BlockState state,
+                            Level level,
+                            BlockPos pos,
+                            ParticleEngine manager
+                    ) {
+                        /*
+                         * The invisible helper block must not generate
+                         * its own destruction particles.
+                         *
+                         * The real Crafting Oven is destroyed by
+                         * playerWillDestroy(), so its particles are the
+                         * ones the player should see.
+                         */
+                        return true;
+                    }
+
+                    @Override
+                    public boolean addHitEffects(
+                            BlockState state,
+                            Level level,
+                            HitResult target,
+                            ParticleEngine manager
+                    ) {
+                        if (!(target instanceof BlockHitResult blockHit)) {
+                            return false;
+                        }
+
+                        BlockPos mainPos =
+                                CraftingOvenPartBlock.getMainPos(
+                                        blockHit.getBlockPos(),
+                                        state
+                                );
+
+                        BlockState mainState =
+                                level.getBlockState(
+                                        mainPos
+                                );
+
+                        if (!mainState.is(
+                                ModBlocks.CRAFTING_OVEN.get()
+                        )) {
+                            return false;
+                        }
+
+                        /*
+                         * Create the normal Minecraft hit particle
+                         * using the real oven position instead of
+                         * the invisible helper block.
+                         */
+                        manager.crack(
+                                mainPos,
+                                blockHit.getDirection()
+                        );
+
+                        /*
+                         * We handled the hit effect ourselves,
+                         * so vanilla should not create another
+                         * helper-block particle.
+                         */
+                        return true;
+                    }
+                }
+        );
+    }
+
+    @Override
     public RenderShape getRenderShape(BlockState state) {
         return RenderShape.INVISIBLE;
+    }
+
+    @Override
+    public PushReaction getPistonPushReaction(
+            BlockState state
+    ) {
+        return PushReaction.BLOCK;
     }
 
     @Override
@@ -188,7 +354,7 @@ public class CraftingOvenPartBlock extends Block {
     /*
      * Work out where the actual Crafting Oven main block is.
      */
-    private BlockPos getMainPos(
+    public static BlockPos getMainPos(
             BlockPos partPos,
             BlockState state
     ) {

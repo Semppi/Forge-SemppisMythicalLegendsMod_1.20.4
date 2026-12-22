@@ -597,15 +597,27 @@ public class SMLFieldGuideInventoryButton {
                     button -> {
 
                         if (showDetachedBook) {
-                            // Second click resets the test.
-                            closeBookPreview();
+
+                            /*
+                             * The opening animation is already active.
+                             *
+                             * Skip the remaining animation and open
+                             * the Field Guide immediately.
+                             */
+                            Minecraft.getInstance().setScreen(
+                                    new SMLFieldGuideScreen()
+                            );
 
                         } else {
-                            // Start the hop animation.
+
+                            /*
+                             * First click:
+                             * Start the normal opening animation.
+                             */
                             showDetachedBook = true;
                             hopStartNanos = System.nanoTime();
 
-                            // Hide this button's tooltip during the transition.
+                            // Hide the button tooltip during the animation.
                             button.setTooltip(null);
                         }
                     },

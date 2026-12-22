@@ -28,6 +28,9 @@ import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
+import net.minecraft.world.level.block.Block;
+import net.semppi.semppis_mythical_legends_mod.block.ModBlocks;
+import net.semppi.semppis_mythical_legends_mod.block.custom.CraftingOvenPartBlock;
 import net.semppi.semppis_mythical_legends_mod.block.custom.CraftingOvenBlock;
 import software.bernie.geckolib.animatable.GeoBlockEntity;
 import software.bernie.geckolib.core.animatable.instance.AnimatableInstanceCache;
@@ -35,6 +38,7 @@ import software.bernie.geckolib.core.animation.AnimatableManager;
 import software.bernie.geckolib.util.GeckoLibUtil;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.inventory.ContainerData;
+import net.minecraftforge.items.IItemHandler;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.SmokingRecipe;
@@ -197,7 +201,16 @@ public class CraftingOvenBlockEntity
                 }
             };
 
-    private LazyOptional<ItemStackHandler> lazyItemHandler =
+    private LazyOptional<IItemHandler> internalItemHandler =
+            LazyOptional.empty();
+
+    private LazyOptional<IItemHandler> topItemHandler =
+            LazyOptional.empty();
+
+    private LazyOptional<IItemHandler> sideItemHandler =
+            LazyOptional.empty();
+
+    private LazyOptional<IItemHandler> bottomItemHandler =
             LazyOptional.empty();
 
     public CraftingOvenBlockEntity(
@@ -213,6 +226,179 @@ public class CraftingOvenBlockEntity
 
     public ItemStackHandler getItemHandler() {
         return this.itemHandler;
+    }
+
+    private final class SidedSmokerHandler
+            implements IItemHandler {
+
+        private final int slot;
+        private final boolean allowInsert;
+        private final boolean allowExtract;
+
+        private SidedSmokerHandler(
+                int slot,
+                boolean allowInsert,
+                boolean allowExtract
+        ) {
+            this.slot = slot;
+            this.allowInsert = allowInsert;
+            this.allowExtract = allowExtract;
+        }
+
+        @Override
+        public int getSlots() {
+            return 1;
+        }
+
+        @Override
+        public ItemStack getStackInSlot(int ignoredSlot) {
+            return itemHandler.getStackInSlot(
+                    this.slot
+            );
+        }
+
+        @Override
+        public ItemStack insertItem(
+                int ignoredSlot,
+                ItemStack stack,
+                boolean simulate
+        ) {
+            /*
+             * This particular face/handler does not accept insertion.
+             */
+            if (!this.allowInsert) {
+                return stack;
+            }
+
+            /*
+             * ------------------------------------------------
+             * FUEL SLOT
+             * ------------------------------------------------
+             *
+             * Side hoppers may insert only actual smoker fuel.
+             */
+            if (this.slot == FUEL_SLOT) {
+
+                int burnTime =
+                        ForgeHooks.getBurnTime(
+                                stack,
+                                RecipeType.SMOKING
+                        );
+
+                if (burnTime <= 0) {
+                    return stack;
+                }
+            }
+
+            /*
+             * ------------------------------------------------
+             * SMOKER INPUT SLOT
+             * ------------------------------------------------
+             *
+             * Top hoppers may insert only items that actually
+             * have a smoking recipe.
+             */
+            if (this.slot == SMOKER_INPUT_SLOT) {
+
+                if (CraftingOvenBlockEntity.this.level == null) {
+                    return stack;
+                }
+
+                boolean hasSmokingRecipe =
+                        CraftingOvenBlockEntity.this.level
+                                .getRecipeManager()
+                                .getRecipeFor(
+                                        RecipeType.SMOKING,
+                                        new SimpleContainer(stack),
+                                        CraftingOvenBlockEntity.this.level
+                                )
+                                .isPresent();
+
+                if (!hasSmokingRecipe) {
+                    return stack;
+                }
+            }
+
+            /*
+             * Passed the sided validation.
+             * Insert into the real underlying smoker slot.
+             */
+            return itemHandler.insertItem(
+                    this.slot,
+                    stack,
+                    simulate
+            );
+        }
+
+        @Override
+        public ItemStack extractItem(
+                int ignoredSlot,
+                int amount,
+                boolean simulate
+        ) {
+            if (!this.allowExtract) {
+                return ItemStack.EMPTY;
+            }
+
+            return itemHandler.extractItem(
+                    this.slot,
+                    amount,
+                    simulate
+            );
+        }
+
+        @Override
+        public int getSlotLimit(int ignoredSlot) {
+            return itemHandler.getSlotLimit(
+                    this.slot
+            );
+        }
+
+        @Override
+        public boolean isItemValid(
+                int ignoredSlot,
+                ItemStack stack
+        ) {
+            if (!this.allowInsert) {
+                return false;
+            }
+
+            /*
+             * Fuel handler accepts only valid smoker fuel.
+             */
+            if (this.slot == FUEL_SLOT) {
+
+                return ForgeHooks.getBurnTime(
+                        stack,
+                        RecipeType.SMOKING
+                ) > 0;
+            }
+
+            /*
+             * Input handler accepts only items with
+             * a valid smoking recipe.
+             */
+            if (this.slot == SMOKER_INPUT_SLOT) {
+
+                if (CraftingOvenBlockEntity.this.level == null) {
+                    return false;
+                }
+
+                return CraftingOvenBlockEntity.this.level
+                        .getRecipeManager()
+                        .getRecipeFor(
+                                RecipeType.SMOKING,
+                                new SimpleContainer(stack),
+                                CraftingOvenBlockEntity.this.level
+                        )
+                        .isPresent();
+            }
+
+            return itemHandler.isItemValid(
+                    this.slot,
+                    stack
+            );
+        }
     }
 
     public void awardStoredExperience(Player player) {
@@ -559,9 +745,43 @@ public class CraftingOvenBlockEntity
     public void onLoad() {
         super.onLoad();
 
-        this.lazyItemHandler =
+        this.internalItemHandler =
                 LazyOptional.of(
                         () -> this.itemHandler
+                );
+
+        /*
+         * Vanilla-furnace-style automation:
+         *
+         * TOP    -> smoker input
+         * SIDES  -> fuel
+         * BOTTOM -> smoker output
+         */
+        this.topItemHandler =
+                LazyOptional.of(
+                        () -> new SidedSmokerHandler(
+                                SMOKER_INPUT_SLOT,
+                                true,
+                                false
+                        )
+                );
+
+        this.sideItemHandler =
+                LazyOptional.of(
+                        () -> new SidedSmokerHandler(
+                                FUEL_SLOT,
+                                true,
+                                false
+                        )
+                );
+
+        this.bottomItemHandler =
+                LazyOptional.of(
+                        () -> new SidedSmokerHandler(
+                                SMOKER_OUTPUT_SLOT,
+                                false,
+                                true
+                        )
                 );
     }
 
@@ -569,7 +789,10 @@ public class CraftingOvenBlockEntity
     public void invalidateCaps() {
         super.invalidateCaps();
 
-        this.lazyItemHandler.invalidate();
+        this.internalItemHandler.invalidate();
+        this.topItemHandler.invalidate();
+        this.sideItemHandler.invalidate();
+        this.bottomItemHandler.invalidate();
     }
 
     @Override
@@ -578,13 +801,115 @@ public class CraftingOvenBlockEntity
             @Nullable Direction side
     ) {
         if (cap == ForgeCapabilities.ITEM_HANDLER) {
-            return this.lazyItemHandler.cast();
+
+            /*
+             * Internal/non-sided queries retain access to
+             * the real complete handler.
+             *
+             * External automation is restricted below.
+             */
+            if (side == null) {
+                return this.internalItemHandler.cast();
+            }
+
+            if (side == Direction.UP) {
+                return this.topItemHandler.cast();
+            }
+
+            if (side == Direction.DOWN) {
+                return this.bottomItemHandler.cast();
+            }
+
+            return this.sideItemHandler.cast();
         }
 
         return super.getCapability(
                 cap,
                 side
         );
+    }
+
+    public boolean isBurning() {
+        return this.burnTime > 0;
+    }
+
+    public boolean igniteManually(
+            int burnTicks
+    ) {
+        if (this.level == null
+                || this.burnTime > 0
+                || burnTicks <= 0) {
+
+            return false;
+        }
+
+        this.burnTime =
+                burnTicks;
+
+        this.burnDuration =
+                burnTicks;
+
+        /*
+         * Set the real oven lit immediately.
+         *
+         * We cannot wait for serverTick(), because by then
+         * burnTime is already positive and the normal
+         * off -> on transition test would be missed.
+         */
+        BlockState currentState =
+                this.level.getBlockState(
+                        this.worldPosition
+                );
+
+        if (currentState.is(
+                ModBlocks.CRAFTING_OVEN.get()
+        )
+                && currentState.hasProperty(
+                CraftingOvenBlock.LIT
+        )) {
+
+            this.level.setBlock(
+                    this.worldPosition,
+                    currentState.setValue(
+                            CraftingOvenBlock.LIT,
+                            true
+                    ),
+                    Block.UPDATE_ALL
+            );
+        }
+
+        /*
+         * Mirror the lit state to the upper helper too,
+         * so its observer behavior remains correct.
+         */
+        BlockPos upperPos =
+                this.worldPosition.above();
+
+        BlockState upperState =
+                this.level.getBlockState(
+                        upperPos
+                );
+
+        if (upperState.is(
+                ModBlocks.CRAFTING_OVEN_PART.get()
+        )
+                && upperState.getValue(
+                CraftingOvenPartBlock.UPPER
+        )) {
+
+            this.level.setBlock(
+                    upperPos,
+                    upperState.setValue(
+                            CraftingOvenPartBlock.OVEN_LIT,
+                            true
+                    ),
+                    Block.UPDATE_ALL
+            );
+        }
+
+        this.setChanged();
+
+        return true;
     }
 
     @Override
@@ -1030,6 +1355,15 @@ public class CraftingOvenBlockEntity
 
         if (wasBurning != isBurning) {
 
+            /*
+             * ------------------------------------------------
+             * MAIN OVEN
+             * ------------------------------------------------
+             *
+             * The middle section has a real LIT block state.
+             * Changing it naturally gives observers watching
+             * the middle block something to detect.
+             */
             BlockState currentState =
                     level.getBlockState(pos);
 
@@ -1043,7 +1377,44 @@ public class CraftingOvenBlockEntity
                                 CraftingOvenBlock.LIT,
                                 isBurning
                         ),
-                        3
+                        Block.UPDATE_ALL
+                );
+            }
+
+            /*
+             * ------------------------------------------------
+             * UPPER OVEN SECTION
+             * ------------------------------------------------
+             *
+             * The visible upper portion is actually an invisible
+             * helper block one block above the real oven.
+             *
+             * Mirror the burning state into that helper so an
+             * observer looking directly at the upper section
+             * sees a genuine block-state change.
+             */
+            BlockPos upperPos =
+                    pos.above();
+
+            BlockState upperState =
+                    level.getBlockState(
+                            upperPos
+                    );
+
+            if (upperState.is(
+                    ModBlocks.CRAFTING_OVEN_PART.get()
+            )
+                    && upperState.getValue(
+                    CraftingOvenPartBlock.UPPER
+            )) {
+
+                level.setBlock(
+                        upperPos,
+                        upperState.setValue(
+                                CraftingOvenPartBlock.OVEN_LIT,
+                                isBurning
+                        ),
+                        Block.UPDATE_ALL
                 );
             }
         }
