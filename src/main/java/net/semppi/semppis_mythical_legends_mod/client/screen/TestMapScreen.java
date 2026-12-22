@@ -28,7 +28,7 @@ import java.util.List;
  */
 public final class TestMapScreen extends Screen {
 
-    /** The source texture still stores one pixel for every world block. */
+    /** Texture resolution is independent of the imported map scale. */
     private static final int MAP_CANVAS_SIZE = 256;
 
     private static final int MAX_FRAME_DISPLAY_SIZE = 240;
@@ -53,7 +53,11 @@ public final class TestMapScreen extends Screen {
     private static final int MAP_BORDER_COLOR = 0xFF2B241A;
     private static final int MAP_SHADOW_COLOR = 0x66000000;
     private static final int MAP_FOREGROUND_WASH = 0x55FFF1C1;
-    private static final int UNEXPLORED_MASK = 0x88000000;
+    private static final int NO_PAPER = 0xFF30251D;
+    private static final int BLANK_PAPER = 0xFFE2CFA2;
+
+    private final MapCamera camera = new MapCamera();
+    private boolean panning;
     private static final int BIOME_EDGE_COLOR = 0x2B2924;
     private static final int CONTINENT_STRIPE_SPACING = 6;
     private static final int CONTINENT_STRIPE_WIDTH = 2;
@@ -115,6 +119,8 @@ public final class TestMapScreen extends Screen {
     @Override
     protected void init() {
         super.init();
+        panning = false;
+        camera.size = 0;
         this.displayedSnapshot = null;
         this.continentalToggleButton = null;
         this.rawLayerButton = null;
@@ -372,20 +378,18 @@ public final class TestMapScreen extends Screen {
         int mapRight = frameRight - FRAME_INSET;
         int mapBottom = frameBottom - FRAME_INSET;
 
-        renderBiomeLayer(
-                guiGraphics,
-                mapLeft,
-                mapTop,
-                mapRight,
-                mapBottom
-        );
-        renderPlayerMarker(
-                guiGraphics,
-                mapLeft,
-                mapTop,
-                mapRight,
-                mapBottom
-        );
+        camera.left = mapLeft;
+        camera.top = mapTop;
+        camera.size = mapRight - mapLeft;
+        refreshMapTexture();
+        guiGraphics.enableScissor(mapLeft, mapTop, mapRight, mapBottom);
+        try {
+            guiGraphics.fill(mapLeft, mapTop, mapRight, mapBottom, NO_PAPER);
+            renderBiomeLayer(guiGraphics);
+            renderPlayerMarker(guiGraphics, mapLeft, mapTop, mapRight, mapBottom);
+        } finally {
+            guiGraphics.disableScissor();
+        }
     }
 
     private void renderSidePanels(
@@ -480,35 +484,98 @@ public final class TestMapScreen extends Screen {
         );
     }
 
-    private void renderBiomeLayer(
-            GuiGraphics guiGraphics,
-            int left,
-            int top,
-            int right,
-            int bottom
-    ) {
-        refreshMapTexture();
+    // Positions are fractions of the imported sheet, with (0,0) at its NW corner.
+    private static final class MapCamera {
+        int left, top, size;
+        double centerX = 0.5, centerZ = 0.5;
+        double zoom = 1.0;
 
-        // Until the server snapshot arrives, the complete page is unexplored.
-        guiGraphics.fill(left, top, right, bottom, UNEXPLORED_MASK);
+        double sheetSize() {
+            return size * 0.9 * zoom;
+        }
 
-        if (mapTextureLocation != null) {
-            float displayScale = (float) (right - left) / MAP_CANVAS_SIZE;
-            guiGraphics.pose().pushPose();
-            guiGraphics.pose().translate(left, top, 0.0F);
-            guiGraphics.pose().scale(displayScale, displayScale, 1.0F);
-            guiGraphics.blit(
-                    mapTextureLocation,
-                    0,
-                    0,
-                    0.0F,
-                    0.0F,
-                    MAP_CANVAS_SIZE,
-                    MAP_CANVAS_SIZE,
-                    MAP_CANVAS_SIZE,
-                    MAP_CANVAS_SIZE
-            );
-            guiGraphics.pose().popPose();
+        double screenX(double x) {
+            return left + size * 0.5 + (x - centerX) * sheetSize();
+        }
+
+        double screenY(double z) {
+            return top + size * 0.5 + (z - centerZ) * sheetSize();
+        }
+
+        boolean contains(double x, double y) {
+            return x >= left && x < left + size && y >= top && y < top + size;
+        }
+
+        void zoomAt(double x, double y, double amount) {
+            // Keep the same point on the sheet under the pointer.
+            double oldSize = sheetSize();
+            zoom = Mth.clamp(zoom * Math.pow(1.25, amount), 0.125, 8.0);
+            double change = 1.0 / oldSize - 1.0 / sheetSize();
+            centerX += (x - left - size * 0.5) * change;
+            centerZ += (y - top - size * 0.5) * change;
+        }
+
+        void pan(double dx, double dy) {
+            centerX -= dx / sheetSize();
+            centerZ -= dy / sheetSize();
+        }
+
+        void reset() {
+            centerX = centerZ = 0.5;
+            zoom = 1.0;
+        }
+    }
+
+    @Override
+    public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
+        if (camera.contains(x, y) && vertical != 0.0) {
+            camera.zoomAt(x, y, vertical);
+            return true;
+        }
+        return super.mouseScrolled(x, y, horizontal, vertical);
+    }
+
+    @Override
+    public boolean mouseClicked(double x, double y, int button) {
+        if (camera.contains(x, y) && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            panning = true;
+            return true;
+        }
+        return super.mouseClicked(x, y, button);
+    }
+
+    @Override
+    public boolean mouseDragged(double x, double y, int button, double dx, double dy) {
+        if (panning && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            camera.pan(dx, dy);
+            return true;
+        }
+        return super.mouseDragged(x, y, button, dx, dy);
+    }
+
+    @Override
+    public boolean mouseReleased(double x, double y, int button) {
+        if (panning && button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            panning = false;
+            return true;
+        }
+        return super.mouseReleased(x, y, button);
+    }
+
+    private void renderBiomeLayer(GuiGraphics graphics) {
+        if (displayedSnapshot == null) return;
+        float scale = (float) (camera.sheetSize() / MAP_CANVAS_SIZE);
+        graphics.pose().pushPose();
+        try {
+            graphics.pose().translate(camera.screenX(0), camera.screenY(0), 0.0);
+            graphics.pose().scale(scale, scale, 1.0F);
+            graphics.fill(0, 0, MAP_CANVAS_SIZE, MAP_CANVAS_SIZE, BLANK_PAPER);
+            if (mapTextureLocation != null) {
+                graphics.blit(mapTextureLocation, 0, 0, 0.0F, 0.0F,
+                        MAP_CANVAS_SIZE, MAP_CANVAS_SIZE, MAP_CANVAS_SIZE, MAP_CANVAS_SIZE);
+            }
+        } finally {
+            graphics.pose().popPose();
         }
     }
 
@@ -530,19 +597,10 @@ public final class TestMapScreen extends Screen {
             return;
         }
 
-        double scale = (double) MAP_CANVAS_SIZE / Math.max(1, CartographyTableTabs.mapSpan());
-        double relativeX = (minecraft.player.getX() - snapshot.originX()) * scale;
-        double relativeZ = (minecraft.player.getZ() - snapshot.originZ()) * scale;
-        boolean inside = relativeX >= 0.0
-                && relativeX < MAP_CANVAS_SIZE
-                && relativeZ >= 0.0
-                && relativeZ < MAP_CANVAS_SIZE;
-
-        double displaySize = mapRight - mapLeft;
-        double rawX = mapLeft
-                + relativeX / MAP_CANVAS_SIZE * displaySize;
-        double rawY = mapTop
-                + relativeZ / MAP_CANVAS_SIZE * displaySize;
+        double span = Math.max(1, CartographyTableTabs.mapSpan());
+        double rawX = camera.screenX((minecraft.player.getX() - snapshot.originX()) / span);
+        double rawY = camera.screenY((minecraft.player.getZ() - snapshot.originZ()) / span);
+        boolean inside = camera.contains(rawX, rawY);
         double markerScale = inside ? 1.0 : 0.5;
         double markerHalfSize = 4.0 * markerScale;
         double markerX = Mth.clamp(
@@ -815,6 +873,10 @@ public final class TestMapScreen extends Screen {
             return true;
         }
 
+        if (keyCode == GLFW.GLFW_KEY_HOME) {
+            camera.reset();
+            return true;
+        }
         return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
