@@ -157,7 +157,8 @@ public final class RegionSurfaceClassifier {
         );
     }
 
-    private static Sample sampleBiome(ServerLevelAccessor level, int x, int z,
+    // The personal map supplies its saved biome without loading the original chunk.
+    static Sample sampleBiome(ServerLevelAccessor level, int x, int z,
                                       Holder<Biome> biome,
                                       DiagnosticStage stage,
                                       boolean allowRoutingPreparation) {
