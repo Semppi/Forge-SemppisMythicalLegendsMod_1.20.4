@@ -10,6 +10,7 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
+import net.semppi.semppis_mythical_legends_mod.client.CartographyTableTabs;
 import net.semppi.semppis_mythical_legends_mod.client.ModKeyMappings;
 import net.semppi.semppis_mythical_legends_mod.client.map.BiomeMapColorResolver;
 import net.semppi.semppis_mythical_legends_mod.client.map.ClientMapSnapshotState;
@@ -529,8 +530,9 @@ public final class TestMapScreen extends Screen {
             return;
         }
 
-        double relativeX = minecraft.player.getX() - snapshot.originX();
-        double relativeZ = minecraft.player.getZ() - snapshot.originZ();
+        double scale = (double) MAP_CANVAS_SIZE / Math.max(1, CartographyTableTabs.mapSpan());
+        double relativeX = (minecraft.player.getX() - snapshot.originX()) * scale;
+        double relativeZ = (minecraft.player.getZ() - snapshot.originZ()) * scale;
         boolean inside = relativeX >= 0.0
                 && relativeX < MAP_CANVAS_SIZE
                 && relativeZ >= 0.0

@@ -13,7 +13,7 @@ import net.semppi.semppis_mythical_legends_mod.SemppisMythicalLegendsMod;
 public final class SMLNetwork {
     private SMLNetwork() {}
 
-    public static final int PROTOCOL = 3; // map snapshots include debug stages
+    public static final int PROTOCOL = 4; // personal cartography
     public static final ResourceLocation CHANNEL_ID =
             new ResourceLocation(SemppisMythicalLegendsMod.MOD_ID, "main");
 
@@ -76,6 +76,22 @@ public final class SMLNetwork {
                     );
                 })
                 .add();
+
+        CHANNEL.messageBuilder(PersonalMapRequest.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(PersonalMapRequest::write)
+                .decoder(PersonalMapRequest::decode)
+                .consumerMainThread(PersonalMapRequest::handle)
+                .add();
+        CHANNEL.messageBuilder(PersonalMapRequest.Status.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(PersonalMapRequest.Status::write)
+                .decoder(PersonalMapRequest.Status::decode)
+                .consumerMainThread((msg, ctx) -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () ->
+                        net.semppi.semppis_mythical_legends_mod.client.CartographyTableTabs.receive(msg)))
+                .add();
+    }
+
+    public static void checkMap(int container, int mapId, boolean apply) {
+        CHANNEL.send(new PersonalMapRequest(container, mapId, apply), PacketDistributor.SERVER.noArg());
     }
 
     // Preferred path on Forge 49.x

@@ -62,7 +62,12 @@ public final class ClientForgeEvents {
 
                 InteractionHudState.close();
                 lockedHotbarSlot = -1;
-                minecraft.setScreen(new TestMapScreen());
+                if (CartographyTableTabs.mapSpan() > 0) {
+                    minecraft.setScreen(new TestMapScreen());
+                } else if (minecraft.player != null) {
+                    minecraft.player.displayClientMessage(net.minecraft.network.chat.Component.literal(
+                            "Start a personal map at a cartography table using the stamp tab."), true);
+                }
             }
         }
     }
