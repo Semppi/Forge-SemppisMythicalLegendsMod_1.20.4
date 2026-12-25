@@ -30,6 +30,7 @@ import net.semppi.semppis_mythical_legends_mod.entity.ModEntities;
 import net.semppi.semppis_mythical_legends_mod.item.ModItems;
 import net.semppi.semppis_mythical_legends_mod.territory.CreatureTerritories;
 import net.minecraft.world.level.pathfinder.Path;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.semppi.semppis_mythical_legends_mod.entity.personality.CreaturePersonality;
 import org.jetbrains.annotations.Nullable;
@@ -321,7 +322,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
     @Override
     public void travel(Vec3 input) {
-        if (!this.isOzark() && (this.isInWater() || this.leavingWater)) {
+        if (!this.isOzark() && (this.shouldUseWaterMovement() || this.leavingWater)) {
             if (!this.level().isClientSide()) {
                 this.setDeltaMovement(this.swimVelocity);
                 this.move(MoverType.SELF, this.swimVelocity);
@@ -330,6 +331,20 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             return;
         }
         super.travel(input);
+    }
+
+    private boolean shouldUseWaterMovement() {
+        if (!isInWater()) {
+            return false;
+        }
+        if (this.level().getFluidState(this.blockPosition()).is(FluidTags.WATER)) {
+            return true;
+        }
+
+        // Water touching the sides of the hitbox does not prevent standing on a low bank.
+        AABB underFeet = new AABB(this.getX() - 0.01, this.getY() - 0.05, this.getZ() - 0.01,
+                this.getX() + 0.01, this.getY(), this.getZ() + 0.01);
+        return !this.level().getBlockCollisions(this, underFeet).iterator().hasNext();
     }
 
     private boolean canSwimTo(BlockPos pos) {
@@ -351,7 +366,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
         @Override
         public boolean canUse() {
-            if (isOzark() || isInWater() || tickCount < Math.max(this.nextAttempt, shoreCooldownUntil)) {
+            if (isOzark() || shouldUseWaterMovement() || tickCount < Math.max(this.nextAttempt, shoreCooldownUntil)) {
                 return false;
             }
             this.nextAttempt = tickCount + 100 + random.nextInt(100);
@@ -389,7 +404,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
         @Override
         public boolean canContinueToUse() {
-            return !isOzark() && !isInWater() && !getNavigation().isDone() && canSwimTo(this.water);
+            return !isOzark() && !shouldUseWaterMovement() && !getNavigation().isDone() && canSwimTo(this.water);
         }
 
         @Override
@@ -415,12 +430,12 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
         @Override
         public boolean canUse() {
-            return !isOzark() && isInWater();
+            return !isOzark() && shouldUseWaterMovement();
         }
 
         @Override
         public boolean canContinueToUse() {
-            return !isOzark() && (isInWater() || leavingWater);
+            return !isOzark() && (shouldUseWaterMovement() || leavingWater);
         }
 
         @Override
@@ -515,7 +530,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
             Player shorePlayer = this.player;
             if (shorePlayer != null) {
-                if (hasTrait(SHY) || shorePlayer.isInWaterOrBubble()
+                if (hasTrait(SHY) || (shorePlayer.isInWaterOrBubble() && !shorePlayer.onGround())
                         || level().getFluidState(shorePlayer.blockPosition()).is(FluidTags.WATER)) {
                     return false;
                 }
@@ -547,21 +562,21 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             previous.put(origin, origin);
 
             BlockPos bestWater = null;
-            BlockPos bestLanding = null;
+            Vec3 bestLanding = null;
             double bestDistance = shorePlayer == null ? 0 : distanceToSqr(shorePlayer);
             while (!pending.isEmpty()) {
                 BlockPos water = pending.removeFirst();
                 for (Direction direction : Direction.Plane.HORIZONTAL) {
                     BlockPos neighbor = water.relative(direction);
                     for (int rise = 0; rise <= 1; rise++) {
-                        BlockPos landing = neighbor.above(rise);
-                        if (!canStandOnShore(landing)
-                                || (rise > 0 && !hasRoomAt(water.above()))) {
+                        Vec3 landing = findShoreLanding(neighbor.above(rise - 1));
+                        if (landing == null || !hasRoomAt(shoreApproach(water, landing))
+                                || !hasRoomAt(landingAtCrossingHeight(water, landing))) {
                             continue;
                         }
 
                         double distance = shorePlayer == null ? 0
-                                : Vec3.atBottomCenterOf(landing).distanceToSqr(shorePlayer.position());
+                                : landing.distanceToSqr(shorePlayer.position());
                         if (shorePlayer == null || distance < bestDistance) {
                             bestWater = water;
                             bestLanding = landing;
@@ -589,26 +604,47 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 return;
             }
 
-            this.exitRoute.add(Vec3.atBottomCenterOf(bestLanding));
-            if (bestLanding.getY() > bestWater.getY()) {
-                this.exitRoute.addFirst(Vec3.atBottomCenterOf(bestWater.above()));
-            }
+            this.exitRoute.add(bestLanding);
+            this.exitRoute.addFirst(landingAtCrossingHeight(bestWater, bestLanding));
+            this.exitRoute.addFirst(shoreApproach(bestWater, bestLanding));
             for (BlockPos step = bestWater; !step.equals(origin); step = previous.get(step)) {
                 this.exitRoute.addFirst(Vec3.atBottomCenterOf(step));
             }
             this.exitRoute.addFirst(Vec3.atBottomCenterOf(origin));
         }
 
-        private boolean canStandOnShore(BlockPos pos) {
-            return hasRoomAt(pos) && level().getFluidState(pos).isEmpty()
-                    && level().getFluidState(pos.below()).isEmpty()
-                    && level().loadedAndEntityCanStandOn(pos.below(), RawheadAndBloodyBonesEntity.this);
+        private @Nullable Vec3 findShoreLanding(BlockPos support) {
+            if (!level().hasChunkAt(support) || !level().getFluidState(support).isEmpty()) {
+                return null;
+            }
+
+            double top = 0;
+            for (AABB box : level().getBlockState(support)
+                    .getCollisionShape(level(), support).toAabbs()) {
+                if (box.minX < 0.5 && box.maxX > 0.5 && box.minZ < 0.5 && box.maxZ > 0.5) {
+                    top = Math.max(top, box.maxY);
+                }
+            }
+
+            Vec3 landing = Vec3.atBottomCenterOf(support).add(0, top, 0);
+            return top > 0 && level().getFluidState(BlockPos.containing(landing)).isEmpty()
+                    && hasRoomAt(landing) ? landing : null;
         }
 
-        private boolean hasRoomAt(BlockPos pos) {
+        private Vec3 shoreApproach(BlockPos water, Vec3 landing) {
+            Vec3 center = Vec3.atBottomCenterOf(water);
+            return new Vec3(center.x, Math.max(center.y, landing.y), center.z);
+        }
+
+        private Vec3 landingAtCrossingHeight(BlockPos water, Vec3 landing) {
+            return new Vec3(landing.x, Math.max(water.getY(), landing.y), landing.z);
+        }
+
+        private boolean hasRoomAt(Vec3 feet) {
+            BlockPos pos = BlockPos.containing(feet);
             return allowsPosition(pos) && level().hasChunkAt(pos)
                     && level().noCollision(RawheadAndBloodyBonesEntity.this,
-                            getBoundingBox().move(Vec3.atBottomCenterOf(pos).subtract(position())));
+                            getBoundingBox().move(feet.subtract(position())));
         }
 
         private void followExitRoute() {
@@ -636,10 +672,10 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             leavingWater = false;
             this.destination = null;
             this.restPose = SWIM_IDLE;
-            if (!isInWater()) {
+            if (!shouldUseWaterMovement()) {
                 shoreCooldownUntil = tickCount + 240;
             }
-            entityData.set(WATER_POSE, isInWater() ? SWIM_IDLE : LAND);
+            entityData.set(WATER_POSE, shouldUseWaterMovement() ? SWIM_IDLE : LAND);
         }
 
         private void chooseActivity() {
