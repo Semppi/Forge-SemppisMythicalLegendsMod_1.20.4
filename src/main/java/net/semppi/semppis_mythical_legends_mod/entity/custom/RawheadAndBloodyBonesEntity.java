@@ -29,6 +29,7 @@ import net.semppi.semppis_mythical_legends_mod.SemppisMythicalLegendsMod;
 import net.semppi.semppis_mythical_legends_mod.entity.ModEntities;
 import net.semppi.semppis_mythical_legends_mod.item.ModItems;
 import net.semppi.semppis_mythical_legends_mod.territory.CreatureTerritories;
+import net.semppi.semppis_mythical_legends_mod.rules.SMLRules;
 import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -81,6 +82,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
     @Nullable
     private CreatureTerritories.Territory territory;
     private boolean claimTerritoryOnAdd;
+    private boolean enteringSpectralForm;
     private AnimatableInstanceCache cache = new SingletonAnimatableInstanceCache(this);
 
     private static final EntityDataAccessor<Boolean> IS_OZARK =
@@ -202,8 +204,31 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
     }
 
     @Override
+    public void tick() {
+        super.tick();
+        if (this.territory == null || !(this.level() instanceof ServerLevel level)
+                || !level.getGameRules().getBoolean(SMLRules.BLOODY_BONES_SPECTERS)
+                || !this.isAlive() || this.isRemoved() || this.isPassenger() || this.isVehicle()
+                || this.tickCount < 400 || this.tickCount % 20 != 0
+                || this.hurtTime > 0
+                || this.territory.zoneAt(level, this.blockPosition()) != CreatureTerritories.Zone.BACKYARD
+                || !level.hasNearbyAlivePlayer(this.getX(), this.getY(), this.getZ(), 64)
+                || level.hasNearbyAlivePlayer(this.getX(), this.getY(), this.getZ(), 8)
+                || this.random.nextInt(20) != 0) {
+            return;
+        }
+
+        CreatureTerritories territories = CreatureTerritories.get(level);
+        if (territories.cacheSpecter(this, level.getServer().overworld().getGameTime()
+                + 400 + this.random.nextInt(801))) {
+            this.enteringSpectralForm = true;
+            this.discard();
+        }
+    }
+
+    @Override
     public void remove(RemovalReason reason) {
-        if (reason.shouldDestroy() && this.level() instanceof ServerLevel level) {
+        if (!this.enteringSpectralForm && reason.shouldDestroy() && this.level() instanceof ServerLevel level) {
             CreatureTerritories.get(level).remove(this.getUUID());
         }
         super.remove(reason);

@@ -10,6 +10,10 @@ public final class SMLRules {
                     GameRules.BooleanValue.create(true)
             );
 
+    public static final GameRules.Key<GameRules.BooleanValue> BLOODY_BONES_SPECTERS =
+            GameRules.register("smlBloodyBonesSpecters", GameRules.Category.MOBS,
+                    GameRules.BooleanValue.create(false));
+
     public static void init() {
     }
 }
