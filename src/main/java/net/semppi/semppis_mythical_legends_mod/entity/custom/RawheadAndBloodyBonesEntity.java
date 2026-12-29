@@ -995,6 +995,15 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
     }
 
     @Override
+    public boolean doHurtTarget(Entity target) {
+        boolean didHurt = super.doHurtTarget(target);
+        if (didHurt && !this.level().isClientSide()) {
+            this.triggerAnim("attackController", "attack");
+        }
+        return didHurt;
+    }
+
+    @Override
     public void registerControllers(
             AnimatableManager.ControllerRegistrar controllerRegistrar
     ) {
@@ -1006,6 +1015,11 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                         this::predicate
                 )
         );
+        controllerRegistrar.add(
+                new AnimationController<>(this, "attackController", 0, state -> PlayState.STOP)
+                        .triggerableAnim("attack",
+                                RawAnimation.begin().then("attack", Animation.LoopType.PLAY_ONCE))
+        );
     }
 
     private <T extends GeoAnimatable> PlayState predicate(
@@ -1014,6 +1028,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         String animation = animationState.isMoving() || this.entityData.get(WATER_POSE) == WADING
                 ? "walk" : "idle";
         String waterAnimation = switch (this.entityData.get(WATER_POSE)) {
+            case WADING -> "walk_shallow";
             case SWIM_IDLE -> "swim_idle";
             case SWIM -> "swim";
             case FLOOR -> "water_floor_1";
