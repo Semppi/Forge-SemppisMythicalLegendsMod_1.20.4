@@ -476,6 +476,8 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
     private class WaterActivityGoal extends Goal {
         private static final int MAX_SHORE_SEARCH_NODES = 384;
+        private static final double WADE_SPEED = 0.12;
+        private static final double ENTRY_SINK_SPEED = 0.24;
         private final ArrayDeque<Vec3> exitRoute = new ArrayDeque<>();
         private final ArrayDeque<Vec3> entryRoute = new ArrayDeque<>();
         private int nextEntrySearch;
@@ -630,7 +632,10 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                     continue;
                 }
 
-                Vec3 step = offset.scale(Math.min(1, 0.12 / offset.length()));
+                double horizontalDistance = Math.sqrt(offset.horizontalDistanceSqr());
+                double horizontalScale = horizontalDistance > WADE_SPEED ? WADE_SPEED / horizontalDistance : 1;
+                double vertical = Math.max(-WADE_SPEED, Math.min(WADE_SPEED, offset.y));
+                Vec3 step = new Vec3(offset.x * horizontalScale, vertical, offset.z * horizontalScale);
                 if (hasRoomAt(position().add(step))) {
                     swimVelocity = step;
                 } else {
@@ -639,10 +644,29 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 break;
             }
 
+            // Sink independently of horizontal waypoint movement once there is water below us.
+            Vec3 forward = position().add(swimVelocity.x, 0, swimVelocity.z);
+            Vec3 descent = forward.add(0, -ENTRY_SINK_SPEED, 0);
+            boolean sinking = canSinkBelow(forward) && isWaterAt(descent) && hasRoomAt(descent);
+            if (sinking) {
+                swimVelocity = new Vec3(swimVelocity.x, -ENTRY_SINK_SPEED, swimVelocity.z);
+            }
+
             updateSwimHeading();
             boolean footing = hasFooting();
-            entityData.set(WATER_POSE, !footing ? SUBMERGING
+            entityData.set(WATER_POSE, !footing || sinking ? SUBMERGING
                     : swimVelocity.horizontalDistanceSqr() > 0.0001 ? WADING : LAND);
+        }
+
+        private boolean canSinkBelow(Vec3 feet) {
+            BlockPos pos = BlockPos.containing(feet);
+            return isWaterAt(feet) && (hasSwimmingDepth(Vec3.atBottomCenterOf(pos))
+                    || level().getFluidState(pos.below()).is(FluidTags.WATER));
+        }
+
+        private boolean isWaterAt(Vec3 feet) {
+            BlockPos pos = BlockPos.containing(feet);
+            return level().hasChunkAt(pos) && level().getFluidState(pos).is(FluidTags.WATER);
         }
 
         private void findEntryRoute() {
