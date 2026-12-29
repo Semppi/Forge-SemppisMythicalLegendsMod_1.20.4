@@ -73,6 +73,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
     private Vec3 swimVelocity = Vec3.ZERO;
     private boolean leavingWater;
+    private boolean steppingOffBank;
     private int shoreCooldownUntil;
 
     private static final int BACKYARD_RADIUS = 80;
@@ -354,7 +355,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
     @Override
     public void travel(Vec3 input) {
-        if (!this.isOzark() && (this.shouldUseWaterMovement() || this.leavingWater)) {
+        if (!this.isOzark() && (this.shouldUseWaterMovement() || this.leavingWater || this.steppingOffBank)) {
             if (!this.level().isClientSide()) {
                 this.setDeltaMovement(this.swimVelocity);
                 this.move(MoverType.SELF, this.swimVelocity);
@@ -481,6 +482,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         private final ArrayDeque<Vec3> exitRoute = new ArrayDeque<>();
         private final ArrayDeque<Vec3> entryRoute = new ArrayDeque<>();
         private int nextEntrySearch;
+        private int nextBankStepCheck;
         private boolean submerged;
         private Vec3 destination;
         private int restPose;
@@ -495,12 +497,28 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
         @Override
         public boolean canUse() {
-            return !isOzark() && shouldUseWaterMovement();
+            if (isOzark()) {
+                return false;
+            }
+            if (shouldUseWaterMovement()) {
+                return true;
+            }
+
+            // A partial bank can support our feet even while the target is already swimming.
+            if (tickCount < this.nextBankStepCheck || !hasTrait(HOSTILE)
+                    || !canKeepBehaviorPlayer() || !behaviorPlayer.isInWater()
+                    || getY() - blockPosition().getY() <= 0.05) {
+                return false;
+            }
+            this.nextBankStepCheck = tickCount + 10;
+            findBankStep(behaviorPlayer.position().subtract(position()));
+            steppingOffBank = !this.entryRoute.isEmpty();
+            return steppingOffBank;
         }
 
         @Override
         public boolean canContinueToUse() {
-            return !isOzark() && (shouldUseWaterMovement() || leavingWater);
+            return !isOzark() && (shouldUseWaterMovement() || leavingWater || (steppingOffBank && !this.entryRoute.isEmpty()));
         }
 
         @Override
@@ -519,6 +537,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             this.exitRoute.clear();
             this.entryRoute.clear();
             leavingWater = false;
+            steppingOffBank = false;
             swimVelocity = Vec3.ZERO;
             entityData.set(WATER_POSE, LAND);
         }
@@ -533,6 +552,10 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             if (leavingWater) {
                 followExitRoute();
                 return;
+            }
+
+            if (steppingOffBank && shouldUseWaterMovement()) {
+                steppingOffBank = false;
             }
 
             boolean observe = tickCount >= this.nextObservation;
@@ -674,7 +697,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             if (!canSwimTo(origin)) {
                 origin = origin.below();
                 if (!canSwimTo(origin)) {
-                    findBankStep();
+                    findBankStep(Vec3.directionFromRotation(0, getYRot()));
                     return;
                 }
             }
@@ -726,15 +749,14 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             this.entryRoute.addFirst(Vec3.atBottomCenterOf(origin));
         }
 
-        private void findBankStep() {
+        private void findBankStep(Vec3 heading) {
             BlockPos bank = blockPosition();
             Vec3 feet = position();
-            Vec3 heading = Vec3.directionFromRotation(0, getYRot());
             Vec3 bestApproach = null;
             BlockPos bestWater = null;
-            double bestAlignment = Double.NEGATIVE_INFINITY;
+            double bestAlignment = 0;
 
-            // This runs only on a failed entry search, when the wet hitbox straddles a dry bank.
+            // Only consider neighboring water in the direction of travel.
             for (Direction direction : Direction.Plane.HORIZONTAL) {
                 double alignment = heading.x * direction.getStepX() + heading.z * direction.getStepZ();
                 if (alignment <= bestAlignment) {
