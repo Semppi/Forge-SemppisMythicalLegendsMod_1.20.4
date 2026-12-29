@@ -65,6 +65,11 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
     private static final int FLOOR = 3;
     private static final int FLOAT = 4;
     private static final int WADING = 5;
+    private static final int SUBMERGING = 6;
+
+    @Nullable
+    private Player behaviorPlayer;
+    private int nextAttackTick;
 
     private Vec3 swimVelocity = Vec3.ZERO;
     private boolean leavingWater;
@@ -369,9 +374,13 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         }
 
         // Water touching the sides of the hitbox does not prevent standing on a low bank.
+        return !hasFooting();
+    }
+
+    private boolean hasFooting() {
         AABB underFeet = new AABB(this.getX() - 0.01, this.getY() - 0.05, this.getZ() - 0.01,
                 this.getX() + 0.01, this.getY(), this.getZ() + 0.01);
-        return !this.level().getBlockCollisions(this, underFeet).iterator().hasNext();
+        return this.level().getBlockCollisions(this, underFeet).iterator().hasNext();
     }
 
     private boolean canSwimTo(BlockPos pos) {
@@ -440,6 +449,31 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         }
     }
 
+    private boolean canReactTo(Player candidate, double range) {
+        return candidate.level() == this.level() && candidate.isAlive() && !candidate.isRemoved()
+                && !candidate.isCreative() && !candidate.isSpectator()
+                && allowsPosition(candidate.blockPosition()) && distanceToSqr(candidate) <= range * range;
+    }
+
+    private boolean canKeepBehaviorPlayer() {
+        return this.behaviorPlayer != null && canReactTo(this.behaviorPlayer, hasTrait(SHY) ? 13 : 20);
+    }
+
+    private @Nullable Player findBehaviorPlayer(double range) {
+        return level().getEntitiesOfClass(Player.class, getBoundingBox().inflate(range),
+                        candidate -> canReactTo(candidate, range) && hasLineOfSight(candidate))
+                .stream().min(Comparator.comparingDouble(this::distanceToSqr)).orElse(null);
+    }
+
+    private void tryBehaviorAttack(Player player) {
+        if (hasTrait(HOSTILE) && tickCount >= this.nextAttackTick && hasLineOfSight(player)
+                && isWithinMeleeAttackRange(player)) {
+            this.nextAttackTick = tickCount + 20;
+            swing(InteractionHand.MAIN_HAND);
+            doHurtTarget(player);
+        }
+    }
+
     private class WaterActivityGoal extends Goal {
         private static final int MAX_SHORE_SEARCH_NODES = 384;
         private final ArrayDeque<Vec3> exitRoute = new ArrayDeque<>();
@@ -447,7 +481,6 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         private int nextEntrySearch;
         private boolean submerged;
         private Vec3 destination;
-        private Player player;
         private int restPose;
         private int nextActivity;
         private int nextObservation;
@@ -480,7 +513,6 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
         @Override
         public void stop() {
-            this.player = null;
             this.destination = null;
             this.exitRoute.clear();
             this.entryRoute.clear();
@@ -502,15 +534,16 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             }
 
             boolean observe = tickCount >= this.nextObservation;
-            Player previous = this.player;
+            Player previous = behaviorPlayer;
             if (observe) {
                 this.nextObservation = tickCount + 10;
-                this.player = level().getEntitiesOfClass(Player.class, getBoundingBox().inflate(10),
-                                candidate -> candidate.isAlive() && !candidate.isCreative()
-                                        && !candidate.isSpectator() && distanceToSqr(candidate) <= 100
-                                        && allowsPosition(candidate.blockPosition()) && hasLineOfSight(candidate))
-                        .stream().min(Comparator.comparingDouble(
-                                RawheadAndBloodyBonesEntity.this::distanceToSqr)).orElse(null);
+                if (!canKeepBehaviorPlayer()) {
+                    behaviorPlayer = findBehaviorPlayer(10);
+                }
+                if (previous != behaviorPlayer) {
+                    this.entryRoute.clear();
+                    this.nextEntrySearch = tickCount;
+                }
                 if (tryLeaveWater()) {
                     followExitRoute();
                     return;
@@ -519,6 +552,12 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
             if (!this.submerged) {
                 if (!hasSwimmingDepth(position())) {
+                    if (behaviorPlayer != null && !hasTrait(SHY)) {
+                        getLookControl().setLookAt(behaviorPlayer);
+                        if (hasFooting()) {
+                            tryBehaviorAttack(behaviorPlayer);
+                        }
+                    }
                     wadeIntoWater();
                     return;
                 }
@@ -529,9 +568,9 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             }
 
             if (observe) {
-                if (this.player != null) {
+                if (behaviorPlayer != null) {
                     this.restPose = SWIM_IDLE;
-                    this.destination = reactionDestination(this.player);
+                    this.destination = reactionDestination(behaviorPlayer);
                 } else if (previous != null || tickCount >= this.nextActivity) {
                     chooseActivity();
                 }
@@ -541,7 +580,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             if (this.destination != null) {
                 Vec3 offset = this.destination.subtract(position());
                 if (offset.lengthSqr() > 0.0025) {
-                    double speed = hasTrait(SHY) && this.player != null ? 0.17 : 0.11;
+                    double speed = hasTrait(SHY) && behaviorPlayer != null ? 0.17 : 0.11;
                     Vec3 step = offset.scale(Math.min(1, speed / offset.length()));
                     BlockPos next = BlockPos.containing(position().add(step));
                     if (allowsPosition(next) && level().hasChunkAt(next)
@@ -556,8 +595,8 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 }
             }
 
-            if (this.player != null && !hasTrait(SHY)) {
-                getLookControl().setLookAt(this.player);
+            if (behaviorPlayer != null && !hasTrait(SHY)) {
+                getLookControl().setLookAt(behaviorPlayer);
             }
             updateSwimHeading();
             entityData.set(WATER_POSE, swimVelocity.lengthSqr() > 0 ? SWIM : this.restPose);
@@ -579,7 +618,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
         private void wadeIntoWater() {
             if (this.entryRoute.isEmpty() && tickCount >= this.nextEntrySearch) {
-                this.nextEntrySearch = tickCount + 20;
+                this.nextEntrySearch = tickCount + (behaviorPlayer == null ? 20 : 10);
                 findEntryRoute();
             }
 
@@ -601,7 +640,9 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             }
 
             updateSwimHeading();
-            entityData.set(WATER_POSE, swimVelocity.horizontalDistanceSqr() > 0.0001 ? WADING : LAND);
+            boolean footing = hasFooting();
+            entityData.set(WATER_POSE, !footing ? SUBMERGING
+                    : swimVelocity.horizontalDistanceSqr() > 0.0001 ? WADING : LAND);
         }
 
         private void findEntryRoute() {
@@ -618,15 +659,27 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             search.add(origin);
             previous.put(origin, origin);
             BlockPos destination = origin;
+            Player target = behaviorPlayer;
+            boolean flee = target != null && (hasTrait(SHY)
+                    || (hasTrait(CURIOUS) && distanceToSqr(target) < 16));
+            double bestScore = target == null ? 0 : entryScore(origin, target, flee);
 
             while (!search.isEmpty()) {
                 BlockPos water = search.removeFirst();
-                if (hasSwimmingDepth(Vec3.atBottomCenterOf(water))) {
-                    destination = water;
-                    break;
-                }
-                if (!water.equals(origin) && (destination.equals(origin) || random.nextInt(4) == 0)) {
-                    destination = water;
+                if (target != null) {
+                    double score = entryScore(water, target, flee);
+                    if (score > bestScore) {
+                        destination = water;
+                        bestScore = score;
+                    }
+                } else {
+                    if (hasSwimmingDepth(Vec3.atBottomCenterOf(water))) {
+                        destination = water;
+                        break;
+                    }
+                    if (!water.equals(origin) && (destination.equals(origin) || random.nextInt(4) == 0)) {
+                        destination = water;
+                    }
                 }
                 for (Direction direction : Direction.values()) {
                     if (direction == Direction.UP) {
@@ -648,6 +701,13 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             this.entryRoute.addFirst(Vec3.atBottomCenterOf(origin));
         }
 
+        private double entryScore(BlockPos water, Player target, boolean flee) {
+            Vec3 feet = Vec3.atBottomCenterOf(water);
+            double distance = Math.sqrt(feet.subtract(target.position()).horizontalDistanceSqr());
+            double progress = flee ? distance : -Math.abs(distance - (hasTrait(CURIOUS) ? 5 : 0));
+            return progress + (hasSwimmingDepth(feet) ? 0.75 : 0);
+        }
+
         private void updateSwimHeading() {
             if (swimVelocity.horizontalDistanceSqr() > 0.0001) {
                 float yaw = (float) Math.toDegrees(Math.atan2(-swimVelocity.x, swimVelocity.z));
@@ -661,7 +721,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 return false;
             }
 
-            Player shorePlayer = this.player;
+            Player shorePlayer = behaviorPlayer;
             if (shorePlayer != null) {
                 if (hasTrait(SHY) || (shorePlayer.isInWaterOrBubble() && !shorePlayer.onGround())
                         || level().getFluidState(shorePlayer.blockPosition()).is(FluidTags.WATER)) {
@@ -877,10 +937,8 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         private static final double CLOSE_DISTANCE_SQUARED = 16;
         private static final int PATH_INTERVAL = 10;
 
-        private Player player;
         private int nextSearchTick;
         private int nextPathTick;
-        private int nextAttackTick;
 
         PersonalityGoal() {
             this.setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK));
@@ -893,25 +951,15 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             }
             this.nextSearchTick = tickCount + PATH_INTERVAL;
 
-            double range = hasTrait(SHY) ? 10 : 16;
-            this.player = level().getEntitiesOfClass(Player.class, getBoundingBox().inflate(range),
-                            candidate -> canReactTo(candidate, range * range) && hasLineOfSight(candidate))
-                    .stream()
-                    .min(Comparator.comparingDouble(RawheadAndBloodyBonesEntity.this::distanceToSqr))
-                    .orElse(null);
-            return this.player != null;
+            if (!canKeepBehaviorPlayer()) {
+                behaviorPlayer = findBehaviorPlayer(hasTrait(SHY) ? 10 : 16);
+            }
+            return behaviorPlayer != null;
         }
 
         @Override
         public boolean canContinueToUse() {
-            double range = hasTrait(SHY) ? 13 : 20;
-            return this.player != null && allowsPosition(blockPosition())
-                    && canReactTo(this.player, range * range);
-        }
-
-        private boolean canReactTo(Player candidate, double rangeSquared) {
-            return candidate.isAlive() && !candidate.isCreative() && !candidate.isSpectator()
-                    && allowsPosition(candidate.blockPosition()) && distanceToSqr(candidate) <= rangeSquared;
+            return allowsPosition(blockPosition()) && canKeepBehaviorPlayer();
         }
 
         @Override
@@ -921,7 +969,6 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
         @Override
         public void stop() {
-            this.player = null;
             getNavigation().stop();
         }
 
@@ -937,17 +984,12 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 return;
             }
 
-            getLookControl().setLookAt(this.player);
-            double distanceSquared = distanceToSqr(this.player);
+            getLookControl().setLookAt(behaviorPlayer);
+            double distanceSquared = distanceToSqr(behaviorPlayer);
             boolean hostile = hasTrait(HOSTILE);
             boolean curious = hasTrait(CURIOUS);
 
-            if (hostile && tickCount >= this.nextAttackTick && hasLineOfSight(this.player)
-                    && isWithinMeleeAttackRange(this.player)) {
-                this.nextAttackTick = tickCount + 20;
-                swing(InteractionHand.MAIN_HAND);
-                doHurtTarget(this.player);
-            }
+            tryBehaviorAttack(behaviorPlayer);
 
             if (curious && distanceSquared >= CLOSE_DISTANCE_SQUARED
                     && distanceSquared <= CURIOUS_DISTANCE_SQUARED) {
@@ -962,8 +1004,8 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
             boolean retreat = hasTrait(SHY) || (curious && distanceSquared < CLOSE_DISTANCE_SQUARED);
             Vec3 destination = retreat
-                    ? DefaultRandomPos.getPosAway(RawheadAndBloodyBonesEntity.this, 12, 5, this.player.position())
-                    : this.player.position();
+                    ? DefaultRandomPos.getPosAway(RawheadAndBloodyBonesEntity.this, 12, 5, behaviorPlayer.position())
+                    : behaviorPlayer.position();
             if (destination == null || !allowsPosition(BlockPos.containing(destination))) {
                 getNavigation().stop();
                 return;
@@ -1029,6 +1071,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 ? "walk" : "idle";
         String waterAnimation = switch (this.entityData.get(WATER_POSE)) {
             case WADING -> "walk_shallow";
+            case SUBMERGING -> "idle";
             case SWIM_IDLE -> "swim_idle";
             case SWIM -> "swim";
             case FLOOR -> "water_floor_1";
