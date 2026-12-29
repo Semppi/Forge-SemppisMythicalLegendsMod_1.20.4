@@ -662,7 +662,14 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 if (hasRoomAt(position().add(step))) {
                     swimVelocity = step;
                 } else {
-                    this.entryRoute.clear();
+                    // Clear the bank horizontally before trying to lower the hitbox again.
+                    Vec3 horizontal = new Vec3(step.x, 0, step.z);
+                    if (step.y < 0 && horizontal.horizontalDistanceSqr() > 0.000001
+                            && hasRoomAt(position().add(horizontal))) {
+                        swimVelocity = horizontal;
+                    } else {
+                        this.entryRoute.clear();
+                    }
                 }
                 break;
             }
