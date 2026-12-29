@@ -22,6 +22,7 @@ import net.minecraft.world.entity.ai.util.DefaultRandomPos;
 import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
@@ -959,12 +960,18 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             DamageSource source,
             boolean causedByPlayer
     ) {
-        int dropCount = this.random.nextInt(2) + 1;
+        this.spawnAtLocation(new ItemStack(ModItems.HUMANOID_FLESH.get(), 1 + this.random.nextInt(2)));
+        this.spawnAtLocation(new ItemStack(Items.BONE, 1 + this.random.nextInt(3)));
 
-        for (int i = 0; i < dropCount; i++) {
-            this.spawnAtLocation(
-                    new ItemStack(ModItems.HUMANOID_FLESH.get())
-            );
+        int ironNuggets = this.random.nextInt(6);
+        if (ironNuggets > 0) {
+            this.spawnAtLocation(new ItemStack(Items.IRON_NUGGET, ironNuggets));
+        }
+        if (this.hasRags()) {
+            this.spawnAtLocation(Items.LEATHER);
+        }
+        if (this.hasChains()) {
+            this.spawnAtLocation(Items.CHAIN);
         }
 
         super.dropFromLootTable(source, causedByPlayer);
