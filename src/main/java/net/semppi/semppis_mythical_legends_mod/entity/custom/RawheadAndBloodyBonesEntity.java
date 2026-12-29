@@ -674,6 +674,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             if (!canSwimTo(origin)) {
                 origin = origin.below();
                 if (!canSwimTo(origin)) {
+                    findBankStep();
                     return;
                 }
             }
@@ -723,6 +724,43 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 this.entryRoute.addFirst(Vec3.atBottomCenterOf(step));
             }
             this.entryRoute.addFirst(Vec3.atBottomCenterOf(origin));
+        }
+
+        private void findBankStep() {
+            BlockPos bank = blockPosition();
+            Vec3 feet = position();
+            Vec3 heading = Vec3.directionFromRotation(0, getYRot());
+            Vec3 bestApproach = null;
+            BlockPos bestWater = null;
+            double bestAlignment = Double.NEGATIVE_INFINITY;
+
+            // This runs only on a failed entry search, when the wet hitbox straddles a dry bank.
+            for (Direction direction : Direction.Plane.HORIZONTAL) {
+                double alignment = heading.x * direction.getStepX() + heading.z * direction.getStepZ();
+                if (alignment <= bestAlignment) {
+                    continue;
+                }
+
+                BlockPos water = bank.relative(direction);
+                if (!canSwimTo(water)) {
+                    water = water.below();
+                    if (!canSwimTo(water)) {
+                        continue;
+                    }
+                }
+
+                Vec3 approach = new Vec3(water.getX() + 0.5, feet.y, water.getZ() + 0.5);
+                if (hasRoomAt(approach) && hasRoomAt(feet.lerp(approach, 0.5))) {
+                    bestAlignment = alignment;
+                    bestApproach = approach;
+                    bestWater = water;
+                }
+            }
+
+            if (bestApproach != null) {
+                this.entryRoute.addLast(bestApproach);
+                this.entryRoute.addLast(Vec3.atBottomCenterOf(bestWater));
+            }
         }
 
         private double entryScore(BlockPos water, Player target, boolean flee) {
