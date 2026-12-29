@@ -64,6 +64,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
     private static final int SWIM = 2;
     private static final int FLOOR = 3;
     private static final int FLOAT = 4;
+    private static final int WADING = 5;
 
     private Vec3 swimVelocity = Vec3.ZERO;
     private boolean leavingWater;
@@ -442,6 +443,9 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
     private class WaterActivityGoal extends Goal {
         private static final int MAX_SHORE_SEARCH_NODES = 384;
         private final ArrayDeque<Vec3> exitRoute = new ArrayDeque<>();
+        private final ArrayDeque<Vec3> entryRoute = new ArrayDeque<>();
+        private int nextEntrySearch;
+        private boolean submerged;
         private Vec3 destination;
         private Player player;
         private int restPose;
@@ -470,6 +474,8 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             this.nextVoluntaryExit = tickCount + 200 + random.nextInt(201);
             this.nextObservation = tickCount;
             this.nextActivity = tickCount;
+            this.nextEntrySearch = tickCount;
+            this.submerged = hasSwimmingDepth(position());
         }
 
         @Override
@@ -477,6 +483,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             this.player = null;
             this.destination = null;
             this.exitRoute.clear();
+            this.entryRoute.clear();
             leavingWater = false;
             swimVelocity = Vec3.ZERO;
             entityData.set(WATER_POSE, LAND);
@@ -494,9 +501,10 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 return;
             }
 
-            if (tickCount >= this.nextObservation) {
+            boolean observe = tickCount >= this.nextObservation;
+            Player previous = this.player;
+            if (observe) {
                 this.nextObservation = tickCount + 10;
-                Player previous = this.player;
                 this.player = level().getEntitiesOfClass(Player.class, getBoundingBox().inflate(10),
                                 candidate -> candidate.isAlive() && !candidate.isCreative()
                                         && !candidate.isSpectator() && distanceToSqr(candidate) <= 100
@@ -507,6 +515,20 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                     followExitRoute();
                     return;
                 }
+            }
+
+            if (!this.submerged) {
+                if (!hasSwimmingDepth(position())) {
+                    wadeIntoWater();
+                    return;
+                }
+                this.submerged = true;
+                this.entryRoute.clear();
+                this.nextActivity = tickCount;
+                observe = true;
+            }
+
+            if (observe) {
                 if (this.player != null) {
                     this.restPose = SWIM_IDLE;
                     this.destination = reactionDestination(this.player);
@@ -539,6 +561,91 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             }
             updateSwimHeading();
             entityData.set(WATER_POSE, swimVelocity.lengthSqr() > 0 ? SWIM : this.restPose);
+        }
+
+        private boolean hasSwimmingDepth(Vec3 feet) {
+            BlockPos pos = BlockPos.containing(feet);
+            if (!level().hasChunkAt(pos) || !level().getFluidState(pos).is(FluidTags.WATER)) {
+                return false;
+            }
+
+            BlockPos above = pos.above();
+            var upperWater = level().getFluidState(above);
+            double surface = upperWater.is(FluidTags.WATER)
+                    ? above.getY() + upperWater.getHeight(level(), above)
+                    : pos.getY() + level().getFluidState(pos).getHeight(level(), pos);
+            return surface - feet.y >= 1.15;
+        }
+
+        private void wadeIntoWater() {
+            if (this.entryRoute.isEmpty() && tickCount >= this.nextEntrySearch) {
+                this.nextEntrySearch = tickCount + 20;
+                findEntryRoute();
+            }
+
+            swimVelocity = Vec3.ZERO;
+            while (!this.entryRoute.isEmpty()) {
+                Vec3 offset = this.entryRoute.getFirst().subtract(position());
+                if (offset.lengthSqr() < 0.000001) {
+                    this.entryRoute.removeFirst();
+                    continue;
+                }
+
+                Vec3 step = offset.scale(Math.min(1, 0.12 / offset.length()));
+                if (hasRoomAt(position().add(step))) {
+                    swimVelocity = step;
+                } else {
+                    this.entryRoute.clear();
+                }
+                break;
+            }
+
+            updateSwimHeading();
+            entityData.set(WATER_POSE, swimVelocity.horizontalDistanceSqr() > 0.0001 ? WADING : LAND);
+        }
+
+        private void findEntryRoute() {
+            BlockPos origin = blockPosition();
+            if (!canSwimTo(origin)) {
+                origin = origin.below();
+                if (!canSwimTo(origin)) {
+                    return;
+                }
+            }
+
+            ArrayDeque<BlockPos> search = new ArrayDeque<>();
+            Map<BlockPos, BlockPos> previous = new HashMap<>();
+            search.add(origin);
+            previous.put(origin, origin);
+            BlockPos destination = origin;
+
+            while (!search.isEmpty()) {
+                BlockPos water = search.removeFirst();
+                if (hasSwimmingDepth(Vec3.atBottomCenterOf(water))) {
+                    destination = water;
+                    break;
+                }
+                if (!water.equals(origin) && (destination.equals(origin) || random.nextInt(4) == 0)) {
+                    destination = water;
+                }
+                for (Direction direction : Direction.values()) {
+                    if (direction == Direction.UP) {
+                        continue;
+                    }
+                    BlockPos next = water.relative(direction);
+                    if (Math.abs(next.getX() - origin.getX()) + Math.abs(next.getZ() - origin.getZ()) <= 3
+                            && origin.getY() - next.getY() <= 2
+                            && !previous.containsKey(next) && canSwimTo(next)) {
+                        previous.put(next, water);
+                        search.addLast(next);
+                    }
+                }
+            }
+
+            for (BlockPos step = destination; !step.equals(origin); step = previous.get(step)) {
+                this.entryRoute.addFirst(Vec3.atBottomCenterOf(step));
+            }
+            this.entryRoute.addFirst(Vec3.atBottomCenterOf(origin));
         }
 
         private void updateSwimHeading() {
@@ -688,7 +795,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                         && level().noCollision(RawheadAndBloodyBonesEntity.this, getBoundingBox().move(step))) {
                     swimVelocity = step;
                     updateSwimHeading();
-                    entityData.set(WATER_POSE, SWIM);
+                    entityData.set(WATER_POSE, this.submerged ? SWIM : WADING);
                     return;
                 }
                 break;
@@ -701,7 +808,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             if (!shouldUseWaterMovement()) {
                 shoreCooldownUntil = tickCount + 240;
             }
-            entityData.set(WATER_POSE, shouldUseWaterMovement() ? SWIM_IDLE : LAND);
+            entityData.set(WATER_POSE, shouldUseWaterMovement() && this.submerged ? SWIM_IDLE : LAND);
         }
 
         private void chooseActivity() {
@@ -904,7 +1011,8 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
     private <T extends GeoAnimatable> PlayState predicate(
             AnimationState<T> animationState
     ) {
-        String animation = animationState.isMoving() ? "walk" : "idle";
+        String animation = animationState.isMoving() || this.entityData.get(WATER_POSE) == WADING
+                ? "walk" : "idle";
         String waterAnimation = switch (this.entityData.get(WATER_POSE)) {
             case SWIM_IDLE -> "swim_idle";
             case SWIM -> "swim";
