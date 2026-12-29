@@ -865,21 +865,44 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         }
 
         private void followExitRoute() {
+            if (!this.submerged && hasSwimmingDepth(position())) {
+                this.submerged = true;
+            }
+
             swimVelocity = Vec3.ZERO;
             while (!this.exitRoute.isEmpty()) {
-                Vec3 offset = this.exitRoute.getFirst().subtract(position());
+                Vec3 waypoint = this.exitRoute.getFirst();
+                // The last three waypoints are the bank approach, crossing and landing.
+                boolean crossingWater = this.exitRoute.size() > 3;
+                Vec3 destination = crossingWater ? submergedCrossingWaypoint(waypoint) : waypoint;
+                Vec3 offset = destination.subtract(position());
                 if (offset.lengthSqr() < 0.000001) {
                     this.exitRoute.removeFirst();
                     continue;
                 }
 
-                Vec3 step = offset.scale(Math.min(1, 0.16 / offset.length()));
-                BlockPos next = BlockPos.containing(position().add(step));
-                if (allowsPosition(next) && level().hasChunkAt(next)
-                        && level().noCollision(RawheadAndBloodyBonesEntity.this, getBoundingBox().move(step))) {
+                Vec3 step = crossingWater ? crossingStep(offset)
+                        : offset.scale(Math.min(1, 0.16 / offset.length()));
+                if (!hasRoomAt(position().add(step)) && crossingWater) {
+                    // Rise in the current column before crossing into a shallow shelf.
+                    double rise = Math.min(0.16, waypoint.y - getY());
+                    if (rise > 0) {
+                        step = new Vec3(0, rise, 0);
+                    } else {
+                        Vec3 originalOffset = waypoint.subtract(position());
+                        if (originalOffset.lengthSqr() < 0.000001) {
+                            this.exitRoute.removeFirst();
+                            continue;
+                        }
+                        step = originalOffset.scale(Math.min(1, 0.16 / originalOffset.length()));
+                    }
+                }
+                if (hasRoomAt(position().add(step))) {
                     swimVelocity = step;
                     updateSwimHeading();
-                    entityData.set(WATER_POSE, this.submerged ? SWIM : WADING);
+                    boolean diving = crossingWater && step.y < 0;
+                    entityData.set(WATER_POSE, this.submerged ? SWIM
+                            : !hasFooting() || diving ? SUBMERGING : WADING);
                     return;
                 }
                 break;
@@ -893,6 +916,25 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 shoreCooldownUntil = tickCount + 240;
             }
             entityData.set(WATER_POSE, shouldUseWaterMovement() && this.submerged ? SWIM_IDLE : LAND);
+        }
+
+        private Vec3 submergedCrossingWaypoint(Vec3 waypoint) {
+            BlockPos water = BlockPos.containing(waypoint);
+            BlockPos below = water.below();
+            if (!hasSwimmingDepth(waypoint) && canSwimTo(below)) {
+                Vec3 deeper = Vec3.atBottomCenterOf(below);
+                if (hasSwimmingDepth(deeper)) {
+                    return deeper;
+                }
+            }
+            return waypoint;
+        }
+
+        private Vec3 crossingStep(Vec3 offset) {
+            double horizontalDistance = Math.sqrt(offset.horizontalDistanceSqr());
+            double scale = horizontalDistance > 0.16 ? 0.16 / horizontalDistance : 1;
+            double vertical = Math.max(-ENTRY_SINK_SPEED, Math.min(0.16, offset.y));
+            return new Vec3(offset.x * scale, vertical, offset.z * scale);
         }
 
         private void chooseActivity() {
