@@ -66,6 +66,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
     private static final int FLOAT = 4;
     private static final int WADING = 5;
     private static final int SUBMERGING = 6;
+    private static final int EDGE_STALK = 7;
 
     @Nullable
     private Player behaviorPlayer;
@@ -490,6 +491,14 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         private int nextObservation;
         private int nextShoreSearch;
         private int nextVoluntaryExit;
+        private int nextStalkAttempt;
+        private int stalkEnds;
+        private int stalkApproachDeadline;
+        private int stalkReactionUntil;
+        private Player stalkPlayer;
+        private ShoreStalk stalk;
+
+        private record ShoreStalk(BlockPos bank, Direction facing, Vec3 anchor) {}
 
         WaterActivityGoal() {
             this.setFlags(EnumSet.of(Flag.MOVE, Flag.LOOK, Flag.JUMP));
@@ -536,6 +545,9 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             this.destination = null;
             this.exitRoute.clear();
             this.entryRoute.clear();
+            this.stalk = null;
+            this.stalkPlayer = null;
+            this.stalkReactionUntil = 0;
             leavingWater = false;
             steppingOffBank = false;
             swimVelocity = Vec3.ZERO;
@@ -554,6 +566,10 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 return;
             }
 
+            if (this.stalk != null && tickShoreStalk()) {
+                return;
+            }
+
             if (steppingOffBank && shouldUseWaterMovement()) {
                 steppingOffBank = false;
             }
@@ -568,6 +584,10 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 if (previous != behaviorPlayer) {
                     this.entryRoute.clear();
                     this.nextEntrySearch = tickCount;
+                }
+                if (tryStartShoreStalk()) {
+                    tickShoreStalk();
+                    return;
                 }
                 if (tryLeaveWater()) {
                     followExitRoute();
@@ -594,6 +614,9 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
             if (observe) {
                 if (behaviorPlayer != null) {
+                    if (tickCount < this.stalkReactionUntil) {
+                        tryBehaviorAttack(behaviorPlayer);
+                    }
                     this.restPose = SWIM_IDLE;
                     this.destination = reactionDestination(behaviorPlayer);
                 } else if (previous != null || tickCount >= this.nextActivity) {
@@ -625,6 +648,132 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             }
             updateSwimHeading();
             entityData.set(WATER_POSE, swimVelocity.lengthSqr() > 0 ? SWIM : this.restPose);
+        }
+
+        private boolean tryStartShoreStalk() {
+            if (steppingOffBank || tickCount < this.nextStalkAttempt) {
+                return false;
+            }
+            this.nextStalkAttempt = tickCount + 60 + random.nextInt(41);
+            if (random.nextInt(3) != 0) {
+                return false;
+            }
+
+            Player target = findBehaviorPlayer(10);
+            if (target == null || distanceToSqr(target) <= 12.25) {
+                return false;
+            }
+
+            BlockPos origin = blockPosition();
+            ShoreStalk best = null;
+            double bestDistance = Double.POSITIVE_INFINITY;
+            for (BlockPos column : BlockPos.spiralAround(origin, 2, Direction.EAST, Direction.SOUTH)) {
+                if (!level().hasChunkAt(column)) {
+                    continue;
+                }
+                for (int dy = -1; dy <= 2; dy++) {
+                    BlockPos water = column.above(dy);
+                    Vec3 waterCenter = Vec3.atBottomCenterOf(water);
+                    if (!isWaterAt(waterCenter)
+                            || level().getFluidState(water.above()).is(FluidTags.WATER)) {
+                        continue;
+                    }
+                    for (Direction side : Direction.Plane.HORIZONTAL) {
+                        BlockPos bank = water.relative(side);
+                        if (!isOnBankSide(waterCenter, side, target)) {
+                            continue;
+                        }
+                        Vec3 landing = findShoreLanding(bank);
+                        if (landing == null) {
+                            continue;
+                        }
+
+                        double inset = Math.max(0, 0.48 - getBbWidth() / 2);
+                        Vec3 anchor = new Vec3(waterCenter.x + side.getStepX() * inset,
+                                landing.y - 0.75, waterCenter.z + side.getStepZ() * inset);
+                        double distance = position().distanceToSqr(anchor);
+                        if (distance < bestDistance && anchor.distanceToSqr(target.position()) > 12.25
+                                && isWaterAt(anchor) && hasRoomAt(anchor)) {
+                            best = new ShoreStalk(bank, side, anchor);
+                            bestDistance = distance;
+                        }
+                    }
+                }
+            }
+
+            if (best == null) {
+                return false;
+            }
+            this.stalk = best;
+            this.stalkPlayer = target;
+            this.stalkApproachDeadline = tickCount + 50;
+            this.stalkEnds = 0;
+            this.entryRoute.clear();
+            this.destination = null;
+            return true;
+        }
+
+        private boolean isOnBankSide(Vec3 anchor, Direction side, Player target) {
+            Vec3 offset = target.position().subtract(anchor);
+            double forward = offset.x * side.getStepX() + offset.z * side.getStepZ();
+            return forward > 0.5 && forward * forward >= offset.horizontalDistanceSqr() * 0.25;
+        }
+
+        private boolean tickShoreStalk() {
+            Player target = this.stalkPlayer;
+            ShoreStalk spot = this.stalk;
+            boolean targetValid = canReactTo(target, 12);
+            boolean close = targetValid && distanceToSqr(target) <= 12.25;
+            if (close || !targetValid || !isOnBankSide(spot.anchor(), spot.facing(), target)
+                    || (this.stalkEnds == 0 ? tickCount >= this.stalkApproachDeadline : tickCount >= this.stalkEnds)
+                    || (tickCount % 10 == 0 && (findShoreLanding(spot.bank()) == null
+                            || !isWaterAt(spot.anchor()) || !hasRoomAt(spot.anchor())))) {
+                if (close) {
+                    behaviorPlayer = target;
+                    this.stalkReactionUntil = tickCount + 40;
+                    tryBehaviorAttack(target);
+                }
+                stopShoreStalk();
+                return false;
+            }
+
+            swimVelocity = Vec3.ZERO;
+            Vec3 offset = spot.anchor().subtract(position());
+            if (offset.lengthSqr() > 0.0025) {
+                Vec3 step = offset.scale(Math.min(1, 0.14 / offset.length()));
+                Vec3 next = position().add(step);
+                if (!isWaterAt(next) || !hasRoomAt(next)) {
+                    stopShoreStalk();
+                    return false;
+                }
+                swimVelocity = step;
+                updateSwimHeading();
+                entityData.set(WATER_POSE, hasSwimmingDepth(position()) ? SWIM
+                        : hasFooting() ? WADING : SUBMERGING);
+                return true;
+            }
+
+            if (this.stalkEnds == 0) {
+                this.stalkEnds = tickCount + 60 + random.nextInt(61);
+            }
+            Direction facing = spot.facing();
+            float yaw = (float) Math.toDegrees(Math.atan2(-facing.getStepX(), facing.getStepZ()));
+            setYRot(yaw);
+            setYBodyRot(yaw);
+            getLookControl().setLookAt(target);
+            entityData.set(WATER_POSE, EDGE_STALK);
+            return true;
+        }
+
+        private void stopShoreStalk() {
+            this.stalk = null;
+            this.stalkPlayer = null;
+            this.nextStalkAttempt = tickCount + 60;
+            this.nextActivity = tickCount;
+            this.nextObservation = tickCount;
+            this.submerged = hasSwimmingDepth(position());
+            swimVelocity = Vec3.ZERO;
+            entityData.set(WATER_POSE, this.submerged ? SWIM_IDLE : LAND);
         }
 
         private boolean hasSwimmingDepth(Vec3 feet) {
@@ -808,7 +957,8 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         }
 
         private boolean tryLeaveWater() {
-            if (tickCount < this.nextShoreSearch) {
+            if (tickCount < this.nextShoreSearch
+                    || (tickCount < this.stalkReactionUntil && !hasTrait(HOSTILE))) {
                 return false;
             }
 
@@ -1035,8 +1185,9 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         }
 
         private @Nullable Vec3 reactionDestination(Player target) {
-            boolean flee = hasTrait(SHY);
-            if (!flee && distanceToSqr(target) <= 16) {
+            boolean reactingToStalk = tickCount < this.stalkReactionUntil;
+            boolean flee = hasTrait(SHY) || (reactingToStalk && !hasTrait(HOSTILE));
+            if (!flee && !reactingToStalk && distanceToSqr(target) <= 16) {
                 return null;
             }
             return findWaterDirection(target, flee);
@@ -1056,7 +1207,8 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                     return destination;
                 }
                 double distance = destination.distanceToSqr(target.position());
-                if (flee ? distance > score : distance < score && distance >= 9) {
+                boolean canCloseIn = distance >= 9 || (tickCount < this.stalkReactionUntil && hasTrait(HOSTILE));
+                if (flee ? distance > score : distance < score && canCloseIn) {
                     best = destination;
                     score = distance;
                 }
@@ -1204,6 +1356,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 ? "walk" : "idle";
         String waterAnimation = switch (this.entityData.get(WATER_POSE)) {
             case WADING -> "walk_shallow";
+            case EDGE_STALK -> "water_edge_stalk_idle";
             case SUBMERGING -> "idle";
             case SWIM_IDLE -> "swim_idle";
             case SWIM -> "swim";
