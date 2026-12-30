@@ -452,9 +452,13 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
     }
 
     private boolean canReactTo(Player candidate, double range) {
+        return !candidate.isCreative() && canWatchPlayer(candidate, range);
+    }
+
+    private boolean canWatchPlayer(Player candidate, double range) {
         return candidate.level() == this.level() && candidate.isAlive() && !candidate.isRemoved()
-                && !candidate.isCreative() && !candidate.isSpectator()
-                && allowsPosition(candidate.blockPosition()) && distanceToSqr(candidate) <= range * range;
+                && !candidate.isSpectator() && allowsPosition(candidate.blockPosition())
+                && distanceToSqr(candidate) <= range * range;
     }
 
     private boolean canKeepBehaviorPlayer() {
@@ -655,12 +659,13 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 return false;
             }
             this.nextStalkAttempt = tickCount + 60 + random.nextInt(41);
-            if (random.nextInt(3) != 0) {
-                return false;
-            }
-
-            Player target = findBehaviorPlayer(10);
-            if (target == null || distanceToSqr(target) <= 12.25) {
+            Player target = level().getEntitiesOfClass(Player.class, getBoundingBox().inflate(10),
+                            candidate -> canWatchPlayer(candidate, 10)
+                                    && (candidate.isCreative() || hasLineOfSight(candidate)))
+                    .stream().min(Comparator.comparingDouble(RawheadAndBloodyBonesEntity.this::distanceToSqr))
+                    .orElse(null);
+            if (target == null || distanceToSqr(target) <= 12.25
+                    || (!target.isCreative() && random.nextInt(3) != 0)) {
                 return false;
             }
 
@@ -722,13 +727,13 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         private boolean tickShoreStalk() {
             Player target = this.stalkPlayer;
             ShoreStalk spot = this.stalk;
-            boolean targetValid = canReactTo(target, 12);
+            boolean targetValid = canWatchPlayer(target, 12);
             boolean close = targetValid && distanceToSqr(target) <= 12.25;
             if (close || !targetValid || !isOnBankSide(spot.anchor(), spot.facing(), target)
                     || (this.stalkEnds == 0 ? tickCount >= this.stalkApproachDeadline : tickCount >= this.stalkEnds)
                     || (tickCount % 10 == 0 && (findShoreLanding(spot.bank()) == null
                             || !isWaterAt(spot.anchor()) || !hasRoomAt(spot.anchor())))) {
-                if (close) {
+                if (close && !target.isCreative()) {
                     behaviorPlayer = target;
                     this.stalkReactionUntil = tickCount + 40;
                     tryBehaviorAttack(target);
