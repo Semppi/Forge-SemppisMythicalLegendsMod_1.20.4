@@ -551,6 +551,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             this.nextActivity = tickCount;
             this.nextEntrySearch = tickCount;
             this.submerged = hasSwimmingDepth(position());
+            this.nextStalkAttempt = tickCount + 40;
         }
 
         @Override
@@ -622,6 +623,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
                 this.submerged = true;
                 this.entryRoute.clear();
                 this.nextActivity = tickCount;
+                this.nextStalkAttempt = tickCount + 40;
                 observe = true;
             }
 
@@ -664,13 +666,13 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         }
 
         private boolean tryStartShoreStalk() {
-            if (steppingOffBank || tickCount < this.nextStalkAttempt) {
+            if (!this.submerged || steppingOffBank || tickCount < this.nextStalkAttempt) {
                 return false;
             }
             this.nextStalkAttempt = tickCount + 60 + random.nextInt(41);
             Player target = level().getEntitiesOfClass(Player.class, getBoundingBox().inflate(10),
                             candidate -> canWatchPlayer(candidate, 10)
-                                    && (candidate.isCreative() || hasLineOfSight(candidate)))
+                                    && (candidate.isCreative() || candidate == behaviorPlayer || hasLineOfSight(candidate)))
                     .stream().min(Comparator.comparingDouble(RawheadAndBloodyBonesEntity.this::distanceToSqr))
                     .orElse(null);
             if (target == null || distanceToSqr(target) <= 12.25
@@ -681,11 +683,11 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             BlockPos origin = blockPosition();
             ShoreStalk best = null;
             double bestDistance = Double.POSITIVE_INFINITY;
-            for (BlockPos column : BlockPos.spiralAround(origin, 2, Direction.EAST, Direction.SOUTH)) {
+            for (BlockPos column : BlockPos.spiralAround(origin, 3, Direction.EAST, Direction.SOUTH)) {
                 if (!level().hasChunkAt(column)) {
                     continue;
                 }
-                for (int dy = -1; dy <= 2; dy++) {
+                for (int dy = -1; dy <= 5; dy++) {
                     BlockPos water = column.above(dy);
                     Vec3 waterCenter = Vec3.atBottomCenterOf(water);
                     if (!isWaterAt(waterCenter)
@@ -720,7 +722,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             }
             this.stalk = best;
             this.stalkPlayer = target;
-            this.stalkApproachDeadline = tickCount + 50;
+            this.stalkApproachDeadline = tickCount + 75;
             this.stalkEnds = 0;
             this.entryRoute.clear();
             this.destination = null;
