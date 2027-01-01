@@ -59,6 +59,8 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
 
     private static final EntityDataAccessor<Integer> WATER_POSE =
             SynchedEntityData.defineId(RawheadAndBloodyBonesEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Float> STALK_BANK_YAW =
+            SynchedEntityData.defineId(RawheadAndBloodyBonesEntity.class, EntityDataSerializers.FLOAT);
     private static final int LAND = 0;
     private static final int SWIM_IDLE = 1;
     private static final int SWIM = 2;
@@ -130,6 +132,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
         super.defineSynchedData();
 
         this.entityData.define(WATER_POSE, LAND);
+        this.entityData.define(STALK_BANK_YAW, 0.0F);
         this.entityData.define(IS_OZARK, false);
         this.entityData.define(HAS_CHAINS, false);
         this.entityData.define(HAS_RAGS, false);
@@ -215,6 +218,12 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
     @Override
     public void tick() {
         super.tick();
+        if (this.entityData.get(WATER_POSE) == EDGE_STALK) {
+            // Apply after vanilla body tracking, leaving the head rotation to LookControl.
+            float bankYaw = this.entityData.get(STALK_BANK_YAW);
+            this.setYRot(bankYaw);
+            this.setYBodyRot(bankYaw);
+        }
         if (this.territory == null || !(this.level() instanceof ServerLevel level)
                 || !level.getGameRules().getBoolean(SMLRules.BLOODY_BONES_SPECTERS)
                 || !this.isAlive() || this.isRemoved() || this.isPassenger() || this.isVehicle()
@@ -763,8 +772,7 @@ public class RawheadAndBloodyBonesEntity extends Animal implements GeoEntity {
             }
             Direction facing = spot.facing();
             float yaw = (float) Math.toDegrees(Math.atan2(-facing.getStepX(), facing.getStepZ()));
-            setYRot(yaw);
-            setYBodyRot(yaw);
+            entityData.set(STALK_BANK_YAW, yaw);
             getLookControl().setLookAt(target);
             entityData.set(WATER_POSE, EDGE_STALK);
             return true;
